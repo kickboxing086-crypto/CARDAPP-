@@ -188,7 +188,7 @@ export const storageService = {
       }
       const catKey = this.getCategoriesKey();
       if (!Array.isArray(inMemoryCategoriesByStore[cleanId]) && localStorage.getItem(catKey) === null) {
-        const defaultCats = [{ id: 'todos', name: 'Todos os Itens' }];
+        const defaultCats = [{ id: 'todos', name: 'Todos os itens' }];
         inMemoryCategoriesByStore[cleanId] = defaultCats;
         safeSetLocalStorage(catKey, JSON.stringify(defaultCats));
       }
@@ -644,7 +644,7 @@ export const storageService = {
     const catKey = `cardapp_categories_${cleanId}`;
     const setKey = `cardapp_settings_${cleanId}`;
 
-    const freshCategories: Category[] = [{ id: 'todos', name: 'Todos os Itens' }];
+    const freshCategories: Category[] = [{ id: 'todos', name: 'Todos os itens' }];
     const freshSettings: StoreSettings = normalizeStoreSettings({
       storeName: storeName || 'Minha Loja',
       phoneWhatsapp: phoneWhatsapp || '',
@@ -1047,7 +1047,7 @@ export const storageService = {
       return inMemoryCategoriesByStore[this.currentStoreId];
     }
     if (this.currentStoreId !== 'default_store' && this.currentStoreId !== 'master_admin') {
-      const cleanCats: Category[] = [{ id: 'todos', name: 'Todos os Itens' }];
+      const cleanCats: Category[] = [{ id: 'todos', name: 'Todos os itens' }];
       inMemoryCategoriesByStore[this.currentStoreId] = cleanCats;
       safeSetLocalStorage(key, JSON.stringify(cleanCats));
       return cleanCats;

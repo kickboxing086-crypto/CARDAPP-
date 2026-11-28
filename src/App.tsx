@@ -801,9 +801,9 @@ export default function App() {
     };
   }, []);
 
-  // Filtered products list
+  // Filtered products list (alphabetically sorted)
   const filteredProducts = useMemo(() => {
-    return products.filter((prod) => {
+    const list = products.filter((prod) => {
       const matchCategory =
         selectedCategory === 'todos' || prod.category === selectedCategory;
       const matchSearch =
@@ -812,6 +812,7 @@ export default function App() {
         prod.description.toLowerCase().includes(searchQuery.toLowerCase());
       return matchCategory && matchSearch;
     });
+    return list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   }, [products, selectedCategory, searchQuery]);
 
   // Cart Calculations
@@ -1573,10 +1574,12 @@ export default function App() {
                           : 'bg-white hover:bg-amber-50 text-slate-700 border border-amber-200/80'
                       }`}
                     >
-                      Todos os Itens (Consumir no local)
+                      Todos os itens
                     </button>
 
-                    {categories.map((cat) => {
+                    {[...categories]
+                      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+                      .map((cat) => {
                       const count = products.filter((p) => p.category === cat.id).length;
                       return (
                         <button

@@ -2425,7 +2425,9 @@ export const CEOAdminModal: React.FC<CEOAdminModalProps> = ({
 
                 {/* Lista de categorias existentes */}
                 <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-amber-200">
-                  {categories.map((cat) => (
+                  {[...categories]
+                    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+                    .map((cat) => (
                     <div
                       key={cat.id}
                       className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-amber-200 rounded-xl text-xs font-bold text-slate-800 shadow-2xs"
@@ -2487,16 +2489,20 @@ export const CEOAdminModal: React.FC<CEOAdminModalProps> = ({
                           onChange={(e) => setProdCategory(e.target.value)}
                           className="w-full text-sm p-3 rounded-xl border border-slate-300 focus:border-amber-500 outline-none bg-white"
                         >
-                          {categories.filter((c) => c.id !== 'todos').length > 0 ? (
-                            categories
+                          {[...categories]
+                            .filter((c) => c.id !== 'todos')
+                            .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+                            .length > 0 ? (
+                            [...categories]
                               .filter((c) => c.id !== 'todos')
+                              .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
                               .map((cat) => (
                                 <option key={cat.id} value={cat.id}>
                                   {cat.name}
                                 </option>
                               ))
                           ) : (
-                            <option value="todos">Todos os Itens</option>
+                            <option value="todos">Todos os itens</option>
                           )}
                         </select>
                       </div>
