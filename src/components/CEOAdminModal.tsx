@@ -1607,9 +1607,9 @@ export const CEOAdminModal: React.FC<CEOAdminModalProps> = ({
                     <div className="min-w-0">
                       <span className="block truncate">
                         {currentSession.planStatus === 'bloqueado' ? (
-                          <><strong>Conta Bloqueada</strong> • ID <code className="font-mono font-black">{currentUserCode}</code></>
+                          <><strong>Conta Bloqueada</strong> • ID <span className="font-mono font-black">{currentUserCode}</span></>
                         ) : daysUntilExpiry <= 0 ? (
-                          <><strong>{currentSession.planName || 'Assinatura'}:</strong> Período expirado! ID <code className="font-mono font-black">{currentUserCode}</code></>
+                          <><strong>{currentSession.planName || 'Assinatura'}:</strong> Período expirado! ID <span className="font-mono font-black">{currentUserCode}</span></>
                         ) : (
                           <>
                             <strong>{currentSession.planName || 'Teste Grátis'}:</strong> Restam{' '}

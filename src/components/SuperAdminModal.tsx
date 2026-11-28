@@ -61,11 +61,8 @@ import {
   generateSecurePassword,
 } from '../utils/security';
 import { formatCurrency, formatDateTime } from '../utils/formatters';
-import { getClientAppUrl, getClientShareUrl, slugifyStoreName } from '../utils/constants';
+import { getClientAppUrl, getClientShareUrl } from '../utils/constants';
 import { CredentialSecurityChecklist } from './CredentialSecurityChecklist';
-import { auth } from '../firebase';
-import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
-import { googleFirebaseSignIn, googleLogout } from '../services/googleAuthService';
 import { formatBrazilPhoneInput, isValidBrazilPhone, toWhatsAppE164 } from '../utils/phoneUtils';
 import {
   SuperAdminTabMode,
@@ -308,44 +305,32 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
   // Blocking tab quick reason selector
   const [quickBlockReasons, setQuickBlockReasons] = useState<Record<string, string>>({});
 
-  // Firebase Auth & Firestore Security Status State
-  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(() => auth.currentUser);
-  const [isLinkingFirebaseAuth, setIsLinkingFirebaseAuth] = useState(false);
+  // Sincronização em tempo real de contas e logins de clientes
+  const [isRefreshingAccounts, setIsRefreshingAccounts] = useState(false);
   const [securityLinkFeedback, setSecurityLinkFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(null);
 
-  useEffect(() => {
-    const unsubAuth = onAuthStateChanged(auth, (u) => {
-      setFirebaseUser(u);
-    });
-    return () => unsubAuth();
-  }, []);
-
-  const handleLinkFirebaseAdmin = async () => {
-    setIsLinkingFirebaseAuth(true);
+  const handleManualRefreshAccounts = async () => {
+    setIsRefreshingAccounts(true);
     setSecurityLinkFeedback(null);
     try {
-      const fbUser = await googleFirebaseSignIn();
-      if (fbUser) {
-        setFirebaseUser(fbUser);
-        const syncedCount = await accountService.syncAllLocalStoresToFirestore();
-        setSecurityLinkFeedback({
-          type: 'success',
-          message: `Firebase Auth conectado como ${fbUser.email || fbUser.uid}. ${syncedCount > 0 ? `${syncedCount} loja(s) sincronizada(s) na nuvem!` : 'Regras e leituras administrativas sincronizadas.'}`,
-        });
-        showToast('success', 'Sessão Firebase Admin conectada e lojas sincronizadas!');
-      }
-    } catch (err: any) {
+      const totalClients = await accountService.refreshAccountsFromRemote(true);
+      setAccounts(accountService.getAccounts());
+      setAccessRequests(accountService.getAccessRequests());
+      setSecurityLinkFeedback({
+        type: 'success',
+        message: `Lista atualizada com sucesso! ${totalClients} conta(s) de clientes sincronizada(s).`,
+      });
+      showToast('success', 'Contas e logins atualizados com sucesso!');
+    } catch {
       setSecurityLinkFeedback({
         type: 'error',
-        message:
-          err?.message ||
-          'Não foi possível conectar via Google. Verifique se os popups estão liberados.',
+        message: 'Não foi possível atualizar agora. Tente novamente em instantes.',
       });
     } finally {
-      setIsLinkingFirebaseAuth(false);
+      setIsRefreshingAccounts(false);
     }
   };
 
@@ -355,13 +340,24 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
       setAccessRequests(accountService.getAccessRequests());
       setPlans(accountService.getSubscriptionPlans());
       setSupportWhatsappInput(formatBrazilPhoneInput(accountService.getSupportWhatsapp()));
+      accountService.refreshAccountsFromRemote(true).catch(() => {});
     }
     const unsub = accountService.subscribe(() => {
       setAccounts(accountService.getAccounts());
       setAccessRequests(accountService.getAccessRequests());
       setPlans(accountService.getSubscriptionPlans());
     });
-    return () => unsub();
+
+    const interval = isOpen
+      ? setInterval(() => {
+          accountService.refreshAccountsFromRemote(false).catch(() => {});
+        }, 8000)
+      : null;
+
+    return () => {
+      unsub();
+      if (interval) clearInterval(interval);
+    };
   }, [isOpen]);
 
   const drawerAccount = useMemo(
@@ -439,9 +435,6 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
     }
     setDeleteTarget(null);
   };
-
-  const getStoreSlug = (acc: UserAccount) =>
-    slugifyStoreName(acc.storeName) || acc.id;
 
   const handleCopyStoreLink = (acc: UserAccount) => {
     const url = getClientShareUrl(acc.storeId, acc.storeName);
@@ -1511,7 +1504,7 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                   </div>
                 </div>
 
-                {/* Painel de Segurança dos Clientes no Firebase Auth & Firestore */}
+                {/* Painel de Sincronização & Segurança das Contas */}
                 <div className="bg-slate-950 text-white p-5 sm:p-6 rounded-3xl border border-emerald-500/40 shadow-lg space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
@@ -1521,43 +1514,28 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="text-sm sm:text-base font-black text-white">
-                            Segurança de Dados dos Clientes (Firebase & Firestore)
+                            Sincronização Automática de Contas & Lojas
                           </h3>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                              firebaseUser
-                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
-                                : 'bg-amber-400/20 text-amber-300 border border-amber-400/30'
-                            }`}
-                          >
-                            {firebaseUser ? 'Sessão Firebase Ativa' : 'Conectar Sessão Firebase'}
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                            Ativa em Tempo Real
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-400">
-                          Proteção contra vazamento de PII, criptografia por documento e controle estrito de acesso no Firestore.
+                          Todos os cadastros e acessos realizados pelos clientes são sincronizados automaticamente nesta conta.
                         </p>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      {firebaseUser ? (
-                        <button
-                          type="button"
-                          onClick={() => googleLogout().catch(() => {})}
-                          className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-slate-200 font-bold text-xs cursor-pointer"
-                        >
-                          Desconectar ({firebaseUser.email || 'Firebase'})
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={handleLinkFirebaseAdmin}
-                          disabled={isLinkingFirebaseAuth}
-                          className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wide cursor-pointer shadow-md disabled:opacity-60"
-                        >
-                          {isLinkingFirebaseAuth ? 'Conectando...' : 'Conectar Admin Firebase'}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={handleManualRefreshAccounts}
+                        disabled={isRefreshingAccounts}
+                        className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wide cursor-pointer shadow-md disabled:opacity-60 flex items-center gap-1.5"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingAccounts ? 'animate-spin' : ''}`} />
+                        <span>{isRefreshingAccounts ? 'Sincronizando...' : 'Atualizar Contas'}</span>
+                      </button>
                     </div>
                   </div>
 
@@ -1576,28 +1554,28 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                     <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10 space-y-1">
                       <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300 block">
-                        1. Isolamento de Pedidos (PII)
+                        1. Privacidade dos Pedidos
                       </span>
                       <p className="text-[11px] text-slate-300 leading-relaxed">
-                        Endereços, telefones e nomes em <code className="text-amber-300">orders</code> só podem ser lidos pelo dono autenticado da loja ou Admin.
+                        Endereços, telefones e dados dos clientes ficam restritos apenas ao lojista responsável e à administração geral.
                       </p>
                     </div>
 
                     <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10 space-y-1">
                       <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300 block">
-                        2. Criptografia & Hash SHA-256
+                        2. Proteção de Credenciais
                       </span>
                       <p className="text-[11px] text-slate-300 leading-relaxed">
-                        Nenhuma senha em texto puro é salva no banco ou cache; payloads usam <code className="text-amber-300">enc$v2</code> com salt por registro.
+                        As senhas dos clientes trafegam protegidas por criptografia avançada e ficam disponíveis apenas para suporte autorizado.
                       </p>
                     </div>
 
                     <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10 space-y-1">
                       <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300 block">
-                        3. Regras Firestore Blindadas
+                        3. Registro de Acessos
                       </span>
                       <p className="text-[11px] text-slate-300 leading-relaxed">
-                        Listagem anônima bloqueada para contas, solicitações, pagamentos e chaves Pix do sistema.
+                        Novos cadastros e logins de qualquer dispositivo aparecem automaticamente na aba de usuários.
                       </p>
                     </div>
                   </div>
@@ -1620,14 +1598,26 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('generator')}
-                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4 stroke-[2.5]" />
-                    <span>Novo Usuário</span>
-                  </button>
+                  <div className="flex items-center gap-2 w-full sm:w-auto">
+                    <button
+                      type="button"
+                      onClick={handleManualRefreshAccounts}
+                      disabled={isRefreshingAccounts}
+                      className="flex-1 sm:flex-initial px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-xs cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingAccounts ? 'animate-spin' : ''}`} />
+                      <span>{isRefreshingAccounts ? 'Atualizando...' : 'Atualizar'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('generator')}
+                      className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4 stroke-[2.5]" />
+                      <span>Novo Usuário</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Search & Clean Status Filters */}
@@ -1786,6 +1776,11 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                                       ? 'Vitalício'
                                       : `${new Date(acc.expiresAt).toLocaleDateString('pt-BR')} (${days > 0 ? `${days}d` : 'Vencido'})`}
                                   </div>
+                                  {!isMaster && acc.lastLoginAt && (
+                                    <div className="text-[10px] text-emerald-700 font-semibold mt-0.5">
+                                      Último login: {formatDateTime(acc.lastLoginAt)}
+                                    </div>
+                                  )}
                                 </td>
 
                                 <td className="py-3.5 px-4">
@@ -1843,15 +1838,22 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                           </div>
 
                           {!isMaster && (
-                            <div className="flex items-center justify-between text-[11px] text-slate-600 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/80">
-                              <span>
-                                Plano: <strong className="text-slate-900">{getPlanBadgeLabel(acc)}</strong>
-                              </span>
-                              <span className="font-mono tabular-nums font-bold text-slate-800">
-                                {acc.planTier === 'vitalicio'
-                                  ? 'Vitalício'
-                                  : `${new Date(acc.expiresAt).toLocaleDateString('pt-BR')} (${days > 0 ? `${days}d` : 'Vencido'})`}
-                              </span>
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between text-[11px] text-slate-600 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/80">
+                                <span>
+                                  Plano: <strong className="text-slate-900">{getPlanBadgeLabel(acc)}</strong>
+                                </span>
+                                <span className="font-mono tabular-nums font-bold text-slate-800">
+                                  {acc.planTier === 'vitalicio'
+                                    ? 'Vitalício'
+                                    : `${new Date(acc.expiresAt).toLocaleDateString('pt-BR')} (${days > 0 ? `${days}d` : 'Vencido'})`}
+                                </span>
+                              </div>
+                              {acc.lastLoginAt && (
+                                <p className="text-[10px] text-emerald-700 font-semibold px-1">
+                                  Último login: {formatDateTime(acc.lastLoginAt)}
+                                </p>
+                              )}
                             </div>
                           )}
 
@@ -1885,7 +1887,6 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                 <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-200/80 overflow-hidden">
                   {accounts.map((acc) => {
                     const isMaster = acc.role === 'super_admin';
-                    const storeSlug = getStoreSlug(acc);
                     const isCopied = copiedStoreId === acc.id;
 
                     return (
@@ -1908,15 +1909,15 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                               Responsável: <strong className="text-slate-800">{acc.name}</strong>
                             </span>
                             <span>
-                              Login: <code className="font-mono text-slate-800">@{acc.username}</code>
+                              Login: <span className="font-mono font-semibold text-slate-800">@{acc.username}</span>
                             </span>
                             <button
                               type="button"
                               onClick={() => handleCopyStoreLink(acc)}
-                              className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-mono text-[11px] cursor-pointer"
+                              className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-mono text-[11px] cursor-pointer max-w-[240px] truncate"
                             >
-                              {isCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                              <span>{isCopied ? 'Link copiado!' : `cardapp-us/${storeSlug}`}</span>
+                              {isCopied ? <Check className="w-3 h-3 shrink-0" /> : <Copy className="w-3 h-3 shrink-0" />}
+                              <span className="truncate">{isCopied ? 'Link copiado!' : getClientShareUrl(acc.storeId, acc.storeName)}</span>
                             </button>
                           </div>
                         </div>
@@ -2014,7 +2015,7 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
 
                               <p className="text-xs text-slate-600">
                                 CEO: <strong>{acc.name}</strong> • Usuário:{' '}
-                                <code className="font-mono text-slate-900">{acc.username}</code> •
+                                <span className="font-mono font-semibold text-slate-900">{acc.username}</span> •
                                 Vencimento:{' '}
                                 <strong>
                                   {isVitalicio
@@ -2151,7 +2152,7 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                             </div>
                             <p className="text-xs text-slate-600">
                               Responsável: <strong>{acc.name}</strong> • Usuário:{' '}
-                              <code className="font-mono">{acc.username}</code>
+                              <span className="font-mono font-semibold text-slate-900">{acc.username}</span>
                             </p>
 
                             {!isActive && acc.blockedReason && (
@@ -3084,9 +3085,9 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                       <div className="flex items-center justify-between">
                         <span className="text-slate-600 font-bold">ID do Usuário:</span>
                         <div className="flex items-center gap-1.5">
-                          <code className="font-mono font-black text-slate-950 bg-white px-2 py-0.5 rounded border border-amber-300 select-all">
+                          <span className="font-mono font-black text-slate-950 bg-white px-2 py-0.5 rounded border border-amber-300 select-all">
                             {accountService.getAccountUserCode(drawerAccount)}
-                          </code>
+                          </span>
                           <button
                             type="button"
                             onClick={() => handleCopyUserCode(drawerAccount)}
@@ -3116,9 +3117,9 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                       <div className="pt-2 border-t border-amber-200/80 space-y-1.5">
                         <div className="flex items-center justify-between">
                           <span className="text-slate-600 font-bold">Usuário de Login:</span>
-                          <code className="font-mono font-black text-slate-950 bg-white px-2 py-0.5 rounded border border-amber-200">
+                          <span className="font-mono font-black text-slate-950 bg-white px-2 py-0.5 rounded border border-amber-200">
                             @{drawerAccount.username}
-                          </code>
+                          </span>
                         </div>
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-slate-600 font-bold">Senha de Acesso:</span>
@@ -3488,7 +3489,7 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                       </div>
                       <div>
                         <span className="text-slate-500 block text-[11px]">Usuário de Acesso:</span>
-                        <code className="font-mono text-slate-900 font-bold">{renewalModal.account.username}</code>
+                        <span className="font-mono text-slate-900 font-bold">{renewalModal.account.username}</span>
                       </div>
                       <div>
                         <span className="text-slate-500 block text-[11px]">Plano Selecionado:</span>
@@ -3636,7 +3637,7 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                       <span className="text-slate-500 block text-[11px]">Loja Selecionada:</span>
                       <strong className="text-slate-950 font-bold block">{viewPasswordModal.account.storeName}</strong>
                       <span className="text-slate-500 block text-[11px] mt-1">Usuário de Login:</span>
-                      <code className="font-mono text-slate-900 font-bold">{viewPasswordModal.account.username}</code>
+                      <span className="font-mono text-slate-900 font-bold">{viewPasswordModal.account.username}</span>
                     </div>
                   </div>
 
@@ -3697,7 +3698,7 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-slate-600 font-bold">Usuário / Login:</span>
-                      <code className="font-mono text-slate-950 font-bold">@{viewPasswordModal.account.username}</code>
+                      <span className="font-mono text-slate-950 font-bold">@{viewPasswordModal.account.username}</span>
                     </div>
                   </div>
 

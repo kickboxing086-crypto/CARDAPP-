@@ -415,9 +415,9 @@ export const OrderTrackingStep: React.FC<OrderTrackingStepProps> = ({
                   Escaneie o QR Code ou copie o código Pix abaixo para concluir o pagamento e envie o comprovante no WhatsApp da loja.
                 </p>
                 <div className="p-2.5 rounded-xl bg-white border border-emerald-300">
-                  <code className="text-[11px] font-mono font-bold text-slate-800 block truncate select-all">
+                  <span className="text-[11px] font-mono font-bold text-slate-800 block truncate select-all">
                     {orderPixPayload}
-                  </code>
+                  </span>
                 </div>
                 <button
                   type="button"

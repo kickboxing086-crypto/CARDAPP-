@@ -277,8 +277,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Login Tradicional por Usuário e Senha
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  // Login Tradicional por Usuário e Senha (com sincronização cross-device)
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
 
@@ -288,17 +288,19 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     }
 
     setIsLoginLoading(true);
-    setTimeout(() => {
-      const result = accountService.login(loginUsername, loginPassword);
-      setIsLoginLoading(false);
-
+    try {
+      const result = await accountService.loginAsync(loginUsername, loginPassword);
       if (result.success && result.user) {
         saveLoginModalDraft(null);
         onLoginSuccess(result.user);
       } else {
         setLoginError(result.message);
       }
-    }, 300);
+    } catch {
+      setLoginError('Erro ao entrar na conta. Tente novamente.');
+    } finally {
+      setIsLoginLoading(false);
+    }
   };
 
   // Avançar no Wizard de Cadastro (Obrigações da Loja -> Credenciais de Acesso)
@@ -608,7 +610,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         setRecoverError(result.message);
       }
     } catch {
-      setRecoverError('Erro ao salvar nova credencial criptografada no Firebase. Tente novamente.');
+      setRecoverError('Erro ao salvar nova senha. Tente novamente.');
     } finally {
       setRecoverLoading(false);
     }
@@ -1009,10 +1011,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 <div className="p-3 rounded-2xl bg-amber-50/70 border border-amber-200/80 space-y-1">
                   <div className="flex items-center justify-between text-[11px] font-bold text-amber-900 uppercase">
                     <span>Prévia do Link da sua Loja:</span>
-                    <span className="text-amber-700 font-mono">cardapp-us/[url]</span>
+                    <span className="text-amber-700 font-semibold">Endereço exclusivo</span>
                   </div>
-                  <div className="bg-white px-3 py-2 rounded-xl border border-amber-300 text-xs font-mono font-bold text-slate-900 flex items-center gap-1 truncate shadow-2xs">
-                    <span className="text-amber-600 font-bold shrink-0">cardapp-us/</span>
+                  <div className="bg-white px-3 py-2 rounded-xl border border-amber-300 text-xs font-mono font-bold text-slate-900 flex items-center gap-0.5 truncate shadow-2xs">
+                    <span className="text-amber-600 font-bold shrink-0">
+                      {typeof window !== 'undefined' && window.location?.host ? `${window.location.host}/` : '/'}
+                    </span>
                     <span className="truncate text-slate-900">
                       {regStoreName.trim()
                         ? regStoreName
@@ -2296,11 +2300,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   </div>
                 </div>
 
-                {/* Banner de Criptografia Segura */}
+                {/* Banner de Proteção Segura */}
                 <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200/80 text-amber-950 text-[11px] flex items-center gap-2.5">
                   <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
                   <span>
-                    <strong>Criptografia Avançada:</strong> A nova senha é protegida com algoritmo SHA-256 e hash seguro antes do armazenamento, impossibilitando vazamentos.
+                    <strong>Proteção Avançada:</strong> Sua nova senha é protegida de forma segura antes do armazenamento, garantindo a privacidade da sua conta.
                   </span>
                 </div>
 

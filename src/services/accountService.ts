@@ -201,9 +201,183 @@ class AccountService {
     this.initFirestoreSync();
     this.loadSystemConfigFromServer();
     this.checkExpirations();
+    this.syncLocalAccountsToServer().catch(() => {});
     if (this.currentSession && this.currentSession.role === 'store_admin') {
       this.ensureFirebaseAuthForSession(this.currentSession).catch(() => {});
+    } else if (this.currentSession && this.currentSession.role === 'super_admin') {
+      this.refreshAccountsFromRemote().catch(() => {});
     }
+  }
+
+  private async getAdminSyncProof(): Promise<string> {
+    return sha256HexAsync(`${MASTER_ADMIN_HASH}:cardapp_admin_sync`);
+  }
+
+  private async getEmailLookupHash(email?: string): Promise<string> {
+    const clean = (email || '').trim().toLowerCase();
+    if (!clean) return '';
+    return sha256HexAsync(`cardapp_email:${clean}`);
+  }
+
+  public async syncAccountToServer(account: UserAccount): Promise<boolean> {
+    if (!account || account.role === 'super_admin') return false;
+    try {
+      const normalized = this.ensureUniqueUserCode(account, this.accounts);
+      const encryptedRecord = encryptAccountForFirestore(normalized);
+      const emailHash = normalized.email ? await this.getEmailLookupHash(normalized.email) : '';
+      const res = await fetch('/api/accounts/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          encryptedRecord,
+          emailHash,
+          userCode: normalized.userCode,
+          lastLoginAt: normalized.lastLoginAt,
+          updatedAt: normalized.updatedAt || new Date().toISOString(),
+        }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  public async syncLocalAccountsToServer(): Promise<number> {
+    const storeAccs = (this.accounts || []).filter((a) => a && a.role !== 'super_admin');
+    let count = 0;
+    for (const acc of storeAccs) {
+      const ok = await this.syncAccountToServer(acc);
+      if (ok) count++;
+    }
+    return count;
+  }
+
+  private mergeRemoteAccounts(remoteAccounts: UserAccount[]): boolean {
+    if (!Array.isArray(remoteAccounts) || remoteAccounts.length === 0) return false;
+    const byId = new Map<string, UserAccount>();
+
+    const getTimeScore = (acc: UserAccount): number => {
+      const candidates = [acc.updatedAt, acc.lastLoginAt, acc.createdAt].filter(Boolean) as string[];
+      let best = 0;
+      for (const c of candidates) {
+        const ms = new Date(c).getTime();
+        if (!isNaN(ms) && ms > best) best = ms;
+      }
+      return best;
+    };
+
+    for (const localAcc of this.accounts || []) {
+      if (localAcc && localAcc.id) {
+        byId.set(localAcc.id, sanitizeAccountForStorage(localAcc));
+      }
+    }
+
+    let changed = false;
+    for (const rawRemote of remoteAccounts) {
+      if (!rawRemote || !rawRemote.id || rawRemote.role === 'super_admin') continue;
+      const remoteAcc = sanitizeAccountForStorage(rawRemote);
+      const existing = byId.get(remoteAcc.id);
+      if (!existing) {
+        byId.set(remoteAcc.id, remoteAcc);
+        changed = true;
+      } else {
+        const existingScore = getTimeScore(existing);
+        const remoteScore = getTimeScore(remoteAcc);
+        const remoteLogins = remoteAcc.loginCount || 0;
+        const existingLogins = existing.loginCount || 0;
+        if (remoteScore >= existingScore || remoteLogins > existingLogins) {
+          const merged: UserAccount = sanitizeAccountForStorage({
+            ...existing,
+            ...remoteAcc,
+            lastLoginAt:
+              (remoteAcc.lastLoginAt && existing.lastLoginAt
+                ? new Date(remoteAcc.lastLoginAt).getTime() >= new Date(existing.lastLoginAt).getTime()
+                  ? remoteAcc.lastLoginAt
+                  : existing.lastLoginAt
+                : remoteAcc.lastLoginAt || existing.lastLoginAt),
+            loginCount: Math.max(remoteLogins, existingLogins) || undefined,
+          });
+          if (JSON.stringify(merged) !== JSON.stringify(existing)) {
+            byId.set(remoteAcc.id, merged);
+            changed = true;
+          }
+        }
+      }
+    }
+
+    const mergedList = Array.from(byId.values());
+    if (!mergedList.some((a) => a.username === MASTER_ADMIN.username)) {
+      mergedList.unshift(MASTER_ADMIN);
+    }
+
+    const now = new Date();
+    const checkedList = mergedList.map((acc) => {
+      if (
+        acc.role !== 'super_admin' &&
+        acc.planTier !== 'vitalicio' &&
+        acc.planStatus === 'ativo' &&
+        acc.expiresAt &&
+        new Date(acc.expiresAt) < now
+      ) {
+        return {
+          ...acc,
+          planStatus: 'bloqueado' as const,
+          blockedReason: acc.blockedReason || 'Período de teste ou assinatura expirada',
+        };
+      }
+      return acc;
+    });
+
+    const backfilled = this.backfillUserCodes(checkedList);
+    if (changed || backfilled.length !== this.accounts.length) {
+      this.accounts = backfilled;
+      this.saveToStorage();
+      return true;
+    }
+    return false;
+  }
+
+  public async refreshAccountsFromRemote(pushLocalFirst = false): Promise<number> {
+    if (pushLocalFirst) {
+      await this.syncLocalAccountsToServer();
+    }
+
+    const collected: UserAccount[] = [];
+    try {
+      const proof = await this.getAdminSyncProof();
+      const res = await fetch('/api/accounts', {
+        headers: { 'x-cardapp-admin-proof': proof },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.accounts)) {
+          for (const enc of data.accounts) {
+            const dec = decryptAccountFromFirestore(enc) as UserAccount;
+            if (dec && dec.id) collected.push(dec);
+          }
+        }
+      }
+    } catch {
+      // ignore network fallback
+    }
+
+    try {
+      if (this.isFirebaseAdminAuthenticated() && auth.currentUser) {
+        const snap = await getDocs(collection(db, 'accounts'));
+        snap.forEach((d) => {
+          const dec = decryptAccountFromFirestore(d.data()) as UserAccount;
+          if (dec && dec.id) collected.push(dec);
+        });
+      }
+    } catch {
+      // ignore permission fallback
+    }
+
+    if (collected.length > 0) {
+      this.mergeRemoteAccounts(collected);
+    }
+
+    return (this.accounts || []).filter((a) => a.role !== 'super_admin').length;
   }
 
   private ensureUniqueUserCode(account: UserAccount | null | undefined, allAccounts: UserAccount[]): UserAccount {
@@ -536,32 +710,8 @@ class AccountService {
             const list: UserAccount[] = [];
             snapshot.forEach((d) => list.push(decryptAccountFromFirestore(d.data()) as UserAccount));
             if (list.length > 0) {
-              if (!list.some((a) => a.username === MASTER_ADMIN.username)) list.unshift(MASTER_ADMIN);
-              const now = new Date();
-              const checkedList = list.map((acc) => {
-                if (
-                  acc.role !== 'super_admin' &&
-                  acc.planTier !== 'vitalicio' &&
-                  acc.planStatus === 'ativo' &&
-                  acc.expiresAt &&
-                  new Date(acc.expiresAt) < now
-                ) {
-                  return {
-                    ...acc,
-                    planStatus: 'bloqueado' as const,
-                    blockedReason: acc.blockedReason || 'Período de teste ou assinatura expirada',
-                  };
-                }
-                return acc;
-              });
-              const backfilled = this.backfillUserCodes(checkedList);
-              backfilled.forEach((acc, idx) => {
-                if (!checkedList[idx]?.userCode && acc.userCode) {
-                  setDoc(doc(db, 'accounts', acc.id), encryptAccountForFirestore(acc), { merge: true }).catch(() => {});
-                }
-              });
-              this.accounts = backfilled;
-              this.saveToStorage();
+              this.mergeRemoteAccounts(list);
+              this.syncLocalAccountsToServer().catch(() => {});
             }
           },
           () => {}
@@ -592,6 +742,7 @@ class AccountService {
         try { localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(updatedSession)); } catch {}
         this.saveToStorage();
         setDoc(doc(db, 'accounts', sess.id), encryptAccountForFirestore(updatedSession), { merge: true }).catch(() => {});
+        this.syncAccountToServer(updatedSession).catch(() => {});
       }
       if (sess.storeId && sess.storeId !== 'default_store' && sess.storeId !== 'master_admin') {
         storageService.syncAllStoreDataToFirestore(sess.storeId, sess.storeName).catch(() => {});
@@ -636,6 +787,7 @@ class AccountService {
 
     const run = async (): Promise<FirebaseUser | null> => {
       if (user.role === 'super_admin') {
+        this.refreshAccountsFromRemote(true).catch(() => {});
         if (auth.currentUser) return auth.currentUser;
         if (user.email && rawPassword) {
           try {
@@ -649,7 +801,12 @@ class AccountService {
         return auth.currentUser;
       }
 
-      // Se o usuário já estiver conectado via Google Auth no Firebase, mantém a sessão Google e sincroniza a loja
+      // Sincroniza sempre a conta e os dados da loja para o servidor backend instantaneamente
+      this.syncAccountToServer(user).catch(() => {});
+      if (user.storeId && user.storeId !== 'default_store' && user.storeId !== 'master_admin') {
+        storageService.syncStoreToServer(user.storeId).catch(() => {});
+      }
+
       const isGoogleSignedIn =
         Boolean(auth.currentUser) &&
         auth.currentUser!.providerData?.some((p) => p.providerId === 'google.com');
@@ -665,19 +822,36 @@ class AccountService {
         } catch {}
       }
 
-      if (
-        auth.currentUser &&
-        (isGoogleSignedIn || !user.authUid || auth.currentUser.uid === user.authUid)
-      ) {
+      if (!auth.currentUser) {
+        try {
+          await signInAnonymously(auth);
+        } catch {
+          try {
+            const synthEmail = `${user.id.replace(/[^a-zA-Z0-9_-]/g, '')}@client.cardapp.app`;
+            const synthPass = await this.getDeterministicAuthPassword(user.id);
+            try {
+              await signInWithEmailAndPassword(auth, synthEmail, synthPass);
+            } catch {
+              await createUserWithEmailAndPassword(auth, synthEmail, synthPass);
+            }
+          } catch {}
+        }
+      }
+
+      const fbUser = auth.currentUser;
+      if (fbUser) {
+        const updatedUser: UserAccount = { ...user, authUid: fbUser.uid };
+        if (this.currentSession?.id === user.id) {
+          this.currentSession = updatedUser;
+          try { localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(updatedUser)); } catch {}
+        }
+        this.accounts = this.accounts.map((a) => (a.id === user.id ? updatedUser : a));
+        this.saveToStorage();
+        setDoc(doc(db, 'accounts', user.id), encryptAccountForFirestore(updatedUser), { merge: true }).catch(() => {});
+        this.syncAccountToServer(updatedUser).catch(() => {});
         if (user.storeId && user.storeId !== 'default_store' && user.storeId !== 'master_admin') {
           await storageService.syncAllStoreDataToFirestore(user.storeId, user.storeName);
         }
-        return auth.currentUser;
-      }
-
-      // Sincroniza sempre os dados da loja para o servidor backend instantaneamente
-      if (user.storeId && user.storeId !== 'default_store' && user.storeId !== 'master_admin') {
-        storageService.syncStoreToServer(user.storeId).catch(() => {});
       }
 
       return auth.currentUser;
@@ -991,6 +1165,14 @@ class AccountService {
     let user = sanitizeAccountForStorage(this.accounts[userIndex]);
     if (!verifyPassword(password, user.passwordHash)) return { success: false, message: 'Senha incorreta.' };
 
+    const nowIso = new Date().toISOString();
+    user = {
+      ...user,
+      lastLoginAt: nowIso,
+      loginCount: (user.loginCount || 0) + 1,
+      updatedAt: nowIso,
+    };
+
     if (
       user.role !== 'super_admin' &&
       user.planTier !== 'vitalicio' &&
@@ -1003,8 +1185,12 @@ class AccountService {
         planStatus: 'bloqueado',
         blockedReason: 'Seu período de 5 dias grátis ou assinatura expirou. Realize o pagamento de renovação para liberar o acesso.',
       };
-      this.accounts[userIndex] = user;
-      this.saveToStorage();
+    }
+
+    this.accounts[userIndex] = user;
+    this.saveToStorage();
+    if (user.role !== 'super_admin') {
+      this.syncAccountToServer(user).catch(() => {});
       try {
         if (auth.currentUser) {
           setDoc(doc(db, 'accounts', user.id), encryptAccountForFirestore(user), { merge: true }).catch(() => {});
@@ -1017,9 +1203,29 @@ class AccountService {
     storageService.setAuthContext(user.role, user.storeId);
 
     this.ensureFirebaseAuthForSession(user, password).catch(() => {});
+    if (user.role === 'super_admin') {
+      this.refreshAccountsFromRemote(true).catch(() => {});
+    }
 
     this.notify();
     return { success: true, message: 'Login realizado.', user };
+  }
+
+  public async loginAsync(
+    identifier: string,
+    password: string
+  ): Promise<{ success: boolean; message: string; user?: UserAccount }> {
+    const localRes = this.login(identifier, password);
+    if (localRes.success || localRes.message === 'Senha incorreta.') {
+      return localRes;
+    }
+
+    const remoteAccount = await this.findAccountByUsernameOrEmailAsync(identifier);
+    if (!remoteAccount) {
+      return localRes;
+    }
+
+    return this.login(identifier, password);
   }
 
   public isImpersonating(): boolean {
@@ -1199,10 +1405,14 @@ class AccountService {
       phoneWhatsapp: data.phoneWhatsapp.trim(),
       createdAt: now.toISOString(),
       expiresAt: expiry.toISOString(),
+      lastLoginAt: now.toISOString(),
+      loginCount: 1,
+      updatedAt: now.toISOString(),
     };
 
     this.accounts.push(newAccount);
     this.saveToStorage();
+    this.syncAccountToServer(newAccount).catch(() => {});
 
     // Registro local sanitizado (sem senha em texto claro)
     try {
@@ -1272,8 +1482,10 @@ class AccountService {
           ...acc,
           planStatus: newStatus,
           blockedReason: newStatus === 'ativo' ? undefined : blockedReason ?? acc.blockedReason,
+          updatedAt: new Date().toISOString(),
         };
         try { setDoc(doc(db, 'accounts', accountId), encryptAccountForFirestore(updated), { merge: true }).catch(() => {}); } catch {}
+        this.syncAccountToServer(updated).catch(() => {});
         return updated;
       }
       return acc;
@@ -1352,7 +1564,9 @@ class AccountService {
           email: data.email !== undefined ? data.email.trim().toLowerCase() : acc.email,
           phoneWhatsapp: data.phoneWhatsapp !== undefined ? data.phoneWhatsapp.trim() : acc.phoneWhatsapp,
           expiresAt: data.expiresAt !== undefined ? data.expiresAt : acc.expiresAt,
+          updatedAt: new Date().toISOString(),
         });
+        this.syncAccountToServer(updated).catch(() => {});
         try {
           if (auth.currentUser) {
             setDoc(doc(db, 'accounts', accountId), encryptAccountForFirestore(updated), { merge: true }).catch(() => {});
@@ -1401,7 +1615,9 @@ class AccountService {
             ...acc,
             storeName: nextName,
             phoneWhatsapp: nextPhone,
+            updatedAt: new Date().toISOString(),
           };
+          this.syncAccountToServer(updated).catch(() => {});
           if (auth.currentUser) {
             setDoc(doc(db, 'accounts', acc.id), encryptAccountForFirestore(updated), { merge: true }).catch(() => {});
           }
@@ -1576,7 +1792,9 @@ class AccountService {
           monthlyFee: resolvedAmount,
           expiresAt: expiry.toISOString(),
           invoices: updatedInvoices,
+          updatedAt: now.toISOString(),
         };
+        this.syncAccountToServer(updated).catch(() => {});
         try { setDoc(doc(db, 'accounts', accountId), encryptAccountForFirestore(updated), { merge: true }).catch(() => {}); } catch {}
         return updated;
       }
@@ -1632,6 +1850,14 @@ class AccountService {
     this.accounts = this.accounts.filter((a) => a.id !== accountId);
     this.saveToStorage();
     try { deleteDoc(doc(db, 'accounts', accountId)); } catch {}
+    this.getAdminSyncProof()
+      .then((proof) =>
+        fetch(`/api/accounts/${encodeURIComponent(accountId)}`, {
+          method: 'DELETE',
+          headers: { 'x-cardapp-admin-proof': proof },
+        })
+      )
+      .catch(() => {});
     return true;
   }
 
@@ -1702,6 +1928,25 @@ class AccountService {
     if (!clean) return undefined;
 
     try {
+      const emailHash = clean.includes('@') ? await this.getEmailLookupHash(clean) : '';
+      const res = await fetch('/api/accounts/lookup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: identifier.trim(), emailHash }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.account) {
+          const decrypted = decryptAccountFromFirestore(data.account) as UserAccount;
+          if (decrypted && decrypted.id) {
+            this.mergeRemoteAccounts([decrypted]);
+            return this.findAccountByUsernameOrEmail(identifier) || decrypted;
+          }
+        }
+      }
+    } catch {}
+
+    try {
       if (this.isFirebaseAdminAuthenticated()) {
         const snap = await getDocs(collection(db, 'accounts'));
         for (const d of snap.docs) {
@@ -1710,24 +1955,18 @@ class AccountService {
             (decrypted.username && decrypted.username.toLowerCase().trim() === clean) ||
             (decrypted.email && decrypted.email.toLowerCase().trim() === clean)
           ) {
-            if (!this.accounts.find((a) => a.id === decrypted.id)) {
-              this.accounts.push(decrypted);
-              this.saveToStorage();
-            }
+            this.mergeRemoteAccounts([decrypted]);
             return decrypted;
           }
         }
       }
-    } catch (e) {
-      console.warn('Erro ao consultar Firestore para recuperação:', e);
-    }
+    } catch {}
 
     return undefined;
   }
 
   /**
-   * Redefine a senha de acesso diretamente para o usuário ou e-mail identificado,
-   * criptografando a nova credencial com hash SHA-256 e payload criptografado
+   * Redefine a senha de acesso diretamente para o usuário ou e-mail identificado
    */
   public async resetPasswordDirectly(
     identifier: string,
@@ -1759,7 +1998,9 @@ class AccountService {
           plainPassword: newPassword,
           password: newPassword,
           plainPasswordEncrypted: newEncryptedPassword,
+          updatedAt: new Date().toISOString(),
         });
+        this.syncAccountToServer(updated).catch(() => {});
         try {
           if (auth.currentUser) {
             setDoc(doc(db, 'accounts', a.id), encryptAccountForFirestore(updated), { merge: true }).catch(() => {});
@@ -1926,7 +2167,9 @@ class AccountService {
           plainPassword: newPassword,
           password: newPassword,
           plainPasswordEncrypted: safeEncrypted,
+          updatedAt: new Date().toISOString(),
         });
+        this.syncAccountToServer(updated).catch(() => {});
         try {
           if (auth.currentUser) {
             setDoc(doc(db, 'accounts', a.id), encryptAccountForFirestore(updated), { merge: true }).catch(() => {});

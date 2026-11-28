@@ -58,6 +58,7 @@ const DATA_DIR = path.resolve(__dirname, 'data');
 const STORES_FILE = path.join(DATA_DIR, 'stores-db.json');
 const ORDERS_FILE = path.join(DATA_DIR, 'orders-db.json');
 const SYSTEM_CONFIG_FILE = path.join(DATA_DIR, 'system-config.json');
+const ACCOUNTS_FILE = path.join(DATA_DIR, 'accounts-db.json');
 
 try {
   if (!fs.existsSync(DATA_DIR)) {
@@ -66,6 +67,172 @@ try {
 } catch (e) {
   console.warn('[Server DB] Could not ensure data dir:', e);
 }
+
+interface ServerAccountEntry {
+  id: string;
+  userCode?: string;
+  usernameLower: string;
+  emailHash?: string;
+  role: string;
+  storeId: string;
+  updatedAt: string;
+  lastLoginAt?: string;
+  encryptedRecord: any;
+}
+
+const memoryAccounts: Record<string, ServerAccountEntry> = {};
+
+function loadAccountsFromDisk() {
+  try {
+    if (fs.existsSync(ACCOUNTS_FILE)) {
+      const data = JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8'));
+      if (data && typeof data === 'object') {
+        Object.assign(memoryAccounts, data);
+      }
+    }
+  } catch (e) {
+    console.warn('[Server DB] Error reading accounts file:', e);
+  }
+}
+
+function saveAccountsToDisk() {
+  try {
+    fs.writeFileSync(ACCOUNTS_FILE, JSON.stringify(memoryAccounts, null, 2), 'utf8');
+  } catch (e) {
+    console.warn('[Server DB] Error writing accounts file:', e);
+  }
+}
+
+loadAccountsFromDisk();
+
+function isValidAdminSyncRequest(req: express.Request): boolean {
+  const provided = String(req.headers['x-cardapp-admin-proof'] || '').trim();
+  if (!provided) return false;
+  const baseHash = process.env.CARDAPP_ADMIN_HASH || 'cdp$sha256$01372b69ce4f125cd5c20f7a1aba364f';
+  const expected = crypto
+    .createHash('sha256')
+    .update(`${baseHash}:cardapp_admin_sync`)
+    .digest('hex');
+  try {
+    const a = Buffer.from(provided, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}
+
+app.post('/api/accounts/sync', (req, res) => {
+  try {
+    const { encryptedRecord, emailHash, userCode, lastLoginAt, updatedAt } = req.body || {};
+    if (
+      !encryptedRecord ||
+      typeof encryptedRecord !== 'object' ||
+      typeof encryptedRecord.id !== 'string' ||
+      !encryptedRecord.id.trim() ||
+      typeof encryptedRecord.username !== 'string' ||
+      !encryptedRecord.username.trim() ||
+      encryptedRecord._encrypted !== true ||
+      typeof encryptedRecord.payload !== 'string'
+    ) {
+      return res.status(400).json({ success: false, message: 'Dados de conta inválidos.' });
+    }
+
+    if (encryptedRecord.role === 'super_admin') {
+      return res.json({ success: true });
+    }
+
+    const id = encryptedRecord.id.trim();
+    const existing = memoryAccounts[id];
+    const incomingUpdatedAt = String(
+      updatedAt || encryptedRecord._updatedAt || new Date().toISOString()
+    );
+    const incomingLastLoginAt = lastLoginAt
+      ? String(lastLoginAt)
+      : existing?.lastLoginAt;
+
+    memoryAccounts[id] = {
+      id,
+      userCode: typeof userCode === 'string' && userCode.trim()
+        ? userCode.trim().toUpperCase()
+        : existing?.userCode,
+      usernameLower: encryptedRecord.username.trim().toLowerCase(),
+      emailHash: typeof emailHash === 'string' && emailHash.trim()
+        ? emailHash.trim().toLowerCase()
+        : existing?.emailHash,
+      role: 'store_admin',
+      storeId: String(encryptedRecord.storeId || existing?.storeId || ''),
+      updatedAt: incomingUpdatedAt,
+      ...(incomingLastLoginAt ? { lastLoginAt: incomingLastLoginAt } : {}),
+      encryptedRecord,
+    };
+
+    saveAccountsToDisk();
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('[Server DB] Error syncing account:', err);
+    return res.status(500).json({ success: false, message: 'Erro ao sincronizar conta.' });
+  }
+});
+
+app.post('/api/accounts/lookup', (req, res) => {
+  try {
+    const identifier = String(req.body?.identifier || '').trim();
+    const emailHash = String(req.body?.emailHash || '').trim().toLowerCase();
+    if (!identifier && !emailHash) {
+      return res.status(400).json({ success: false, message: 'Identificador obrigatório.' });
+    }
+
+    const cleanLower = identifier.toLowerCase();
+    const cleanCode = identifier.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+    const found = Object.values(memoryAccounts).find(
+      (entry) =>
+        (cleanLower && entry.usernameLower === cleanLower) ||
+        (emailHash && entry.emailHash === emailHash) ||
+        (cleanCode && entry.userCode === cleanCode)
+    );
+
+    if (!found) {
+      return res.status(404).json({ success: false, message: 'Conta não encontrada.' });
+    }
+
+    return res.json({ success: true, account: found.encryptedRecord });
+  } catch (err) {
+    console.error('[Server DB] Error looking up account:', err);
+    return res.status(500).json({ success: false, message: 'Erro ao buscar conta.' });
+  }
+});
+
+app.get('/api/accounts', (req, res) => {
+  try {
+    if (!isValidAdminSyncRequest(req)) {
+      return res.status(403).json({ success: false, message: 'Acesso restrito ao Administrador Geral.' });
+    }
+    const accounts = Object.values(memoryAccounts).map((entry) => entry.encryptedRecord);
+    return res.json({ success: true, accounts });
+  } catch (err) {
+    console.error('[Server DB] Error listing accounts:', err);
+    return res.status(500).json({ success: false, message: 'Erro ao listar contas.' });
+  }
+});
+
+app.delete('/api/accounts/:id', (req, res) => {
+  try {
+    if (!isValidAdminSyncRequest(req)) {
+      return res.status(403).json({ success: false, message: 'Acesso restrito ao Administrador Geral.' });
+    }
+    const id = String(req.params.id || '').trim();
+    if (id && memoryAccounts[id]) {
+      delete memoryAccounts[id];
+      saveAccountsToDisk();
+    }
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('[Server DB] Error deleting account:', err);
+    return res.status(500).json({ success: false, message: 'Erro ao excluir conta.' });
+  }
+});
 
 interface ServerSystemConfig {
   supportWhatsapp: string;

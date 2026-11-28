@@ -189,6 +189,9 @@ export interface UserAccount {
   phoneWhatsapp?: string;
   createdAt: string;
   expiresAt: string;
+  lastLoginAt?: string;
+  loginCount?: number;
+  updatedAt?: string;
   invoices?: PaymentInvoice[];
 }
 
