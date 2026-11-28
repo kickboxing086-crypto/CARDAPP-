@@ -186,7 +186,7 @@ class AccountService {
   private subscriptionPlans: SubscriptionPlan[] = [...DEFAULT_PLANS];
   private currentSession: UserAccount | null = null;
   private originalAdminSession: UserAccount | null = null;
-  private supportWhatsapp: string = '';
+  private supportWhatsapp: string = '5584986113980';
   private listeners: (() => void)[] = [];
   private accountsUnsub: (() => void) | null = null;
   private ownAccountUnsub: (() => void) | null = null;
@@ -637,6 +637,11 @@ class AccountService {
         { plans: this.subscriptionPlans, updatedAt: new Date().toISOString() },
         { merge: true }
       ).catch(() => {});
+      fetch('/api/system-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ plans: this.subscriptionPlans }),
+      }).catch(() => {});
     } catch {}
     this.notify();
   }
@@ -998,14 +1003,20 @@ class AccountService {
       const res = await fetch('/api/system-config');
       if (res.ok) {
         const data = await res.json();
-        if (typeof data?.supportWhatsapp === 'string') {
+        if (typeof data?.supportWhatsapp === 'string' && data.supportWhatsapp.trim()) {
           const clean = toWhatsAppE164(data.supportWhatsapp);
           this.supportWhatsapp = clean;
           try {
             localStorage.setItem(SUPPORT_WHATSAPP_STORAGE_KEY, clean);
           } catch {}
-          this.notify();
         }
+        if (Array.isArray(data?.plans) && data.plans.length > 0) {
+          this.subscriptionPlans = data.plans;
+          try {
+            localStorage.setItem(PLANS_STORAGE_KEY, JSON.stringify(this.subscriptionPlans));
+          } catch {}
+        }
+        this.notify();
       }
     } catch {
       // ignore
@@ -1013,7 +1024,7 @@ class AccountService {
   }
 
   public getSupportWhatsapp(): string {
-    return this.supportWhatsapp || '';
+    return this.supportWhatsapp || '5584986113980';
   }
 
   public async setSupportWhatsapp(phone: string): Promise<{ success: boolean; message: string }> {

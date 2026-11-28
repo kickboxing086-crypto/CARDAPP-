@@ -236,11 +236,13 @@ app.delete('/api/accounts/:id', (req, res) => {
 
 interface ServerSystemConfig {
   supportWhatsapp: string;
+  plans?: any[];
   updatedAt: string;
 }
 
 const memorySystemConfig: ServerSystemConfig = {
-  supportWhatsapp: '',
+  supportWhatsapp: '5584986113980',
+  plans: [],
   updatedAt: '',
 };
 
@@ -249,12 +251,19 @@ function loadSystemConfigFromDisk() {
     if (fs.existsSync(SYSTEM_CONFIG_FILE)) {
       const data = JSON.parse(fs.readFileSync(SYSTEM_CONFIG_FILE, 'utf8'));
       if (data && typeof data === 'object') {
-        memorySystemConfig.supportWhatsapp = String(data.supportWhatsapp || '').replace(/\D/g, '');
+        const phone = String(data.supportWhatsapp || '').replace(/\D/g, '');
+        memorySystemConfig.supportWhatsapp = phone || '5584986113980';
+        if (Array.isArray(data.plans)) {
+          memorySystemConfig.plans = data.plans;
+        }
         memorySystemConfig.updatedAt = String(data.updatedAt || '');
       }
+    } else {
+      memorySystemConfig.supportWhatsapp = '5584986113980';
     }
   } catch (e) {
     console.warn('[Server DB] Error reading system-config file:', e);
+    memorySystemConfig.supportWhatsapp = '5584986113980';
   }
 }
 
@@ -270,7 +279,7 @@ loadSystemConfigFromDisk();
 
 app.get('/api/system-config', async (_req, res) => {
   try {
-    if (!memorySystemConfig.supportWhatsapp && db) {
+    if (db) {
       try {
         const snap = await db.collection('systemConfig').doc('platformSettings').get();
         if (snap.exists) {
@@ -278,27 +287,35 @@ app.get('/api/system-config', async (_req, res) => {
           if (data?.supportWhatsapp) {
             memorySystemConfig.supportWhatsapp = String(data.supportWhatsapp).replace(/\D/g, '');
             memorySystemConfig.updatedAt = String(data.updatedAt || new Date().toISOString());
-            saveSystemConfigToDisk();
           }
         }
+        const plansSnap = await db.collection('systemConfig').doc('subscriptionPlans').get();
+        if (plansSnap.exists) {
+          const pData = plansSnap.data() as any;
+          if (Array.isArray(pData?.plans)) {
+            memorySystemConfig.plans = pData.plans;
+          }
+        }
+        saveSystemConfigToDisk();
       } catch {
         // ignore
       }
     }
     return res.json({
       success: true,
-      supportWhatsapp: memorySystemConfig.supportWhatsapp || '',
+      supportWhatsapp: memorySystemConfig.supportWhatsapp || '5584986113980',
+      plans: memorySystemConfig.plans || [],
       updatedAt: memorySystemConfig.updatedAt || '',
     });
   } catch {
-    return res.status(500).json({ success: false, supportWhatsapp: '' });
+    return res.status(500).json({ success: false, supportWhatsapp: '5584986113980', plans: [] });
   }
 });
 
 app.post('/api/system-config', async (req, res) => {
   try {
     const rawPhone = String(req.body?.supportWhatsapp || '').replace(/\D/g, '');
-    let normalized = rawPhone;
+    let normalized = rawPhone || '5584986113980';
     if (normalized.startsWith('0') && (normalized.length === 11 || normalized.length === 12)) {
       normalized = normalized.slice(1);
     }
@@ -307,6 +324,9 @@ app.post('/api/system-config', async (req, res) => {
     }
 
     memorySystemConfig.supportWhatsapp = normalized;
+    if (Array.isArray(req.body?.plans)) {
+      memorySystemConfig.plans = req.body.plans;
+    }
     memorySystemConfig.updatedAt = new Date().toISOString();
     saveSystemConfigToDisk();
 
@@ -319,6 +339,15 @@ app.post('/api/system-config', async (req, res) => {
           },
           { merge: true }
         );
+        if (Array.isArray(memorySystemConfig.plans)) {
+          await db.collection('systemConfig').doc('subscriptionPlans').set(
+            {
+              plans: memorySystemConfig.plans,
+              updatedAt: memorySystemConfig.updatedAt,
+            },
+            { merge: true }
+          );
+        }
       } catch (e) {
         console.warn('[Server DB] Firestore systemConfig sync notice:', e);
       }
@@ -327,6 +356,7 @@ app.post('/api/system-config', async (req, res) => {
     return res.json({
       success: true,
       supportWhatsapp: memorySystemConfig.supportWhatsapp,
+      plans: memorySystemConfig.plans || [],
       updatedAt: memorySystemConfig.updatedAt,
     });
   } catch (err) {

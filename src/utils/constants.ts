@@ -1,4 +1,4 @@
-export const OFFICIAL_APP_URL = 'https://cardapp-us.vercel.app';
+export const OFFICIAL_APP_URL = 'https://ais-dev-47vkgwx6q6ynjs73h6fn72-381454010832.us-west2.run.app';
 
 export const RESERVED_ROUTE_SLUGS = new Set([
   'login',
@@ -33,10 +33,11 @@ export function slugifyStoreName(storeName?: string): string {
 
 function resolveBaseOrigin(): string {
   if (typeof window !== 'undefined' && window.location?.origin) {
-    const origin = window.location.origin;
-    if (origin.startsWith('http://') || origin.startsWith('https://')) {
-      return origin.replace(/\/+$/, '');
+    let origin = window.location.origin;
+    if (origin.startsWith('http://')) {
+      origin = origin.replace('http://', 'https://');
     }
+    return origin.replace(/\/+$/, '');
   }
   return OFFICIAL_APP_URL;
 }
