@@ -1578,6 +1578,7 @@ export default function App() {
                     </button>
 
                     {[...categories]
+                      .filter((cat) => cat.id !== 'todos' && !cat.name.toLowerCase().includes('todos'))
                       .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
                       .map((cat) => {
                       const count = products.filter((p) => p.category === cat.id).length;

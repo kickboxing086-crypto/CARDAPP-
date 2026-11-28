@@ -71,9 +71,6 @@ export const WelcomeSplash: React.FC<WelcomeSplashProps> = ({
 
         {/* Store Name & Welcome Text */}
         <div className="space-y-2">
-          <span className="text-[11px] font-black uppercase tracking-[0.25em] text-amber-700 bg-amber-50 px-3 py-1 rounded-full border border-amber-200">
-            Cardápio Digital Oficial
-          </span>
           <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-slate-950 font-display">
             {storeName}
           </h1>

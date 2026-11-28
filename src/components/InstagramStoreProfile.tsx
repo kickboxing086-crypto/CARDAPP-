@@ -52,11 +52,7 @@ export const InstagramStoreProfile: React.FC<InstagramStoreProfileProps> = ({
           </span>
         </div>
 
-        {/* Small Top Tag */}
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100/90 border border-amber-300/80 text-amber-950 text-[10px] sm:text-[11px] font-black uppercase tracking-widest shadow-2xs mb-2">
-          <ShieldCheck className="w-3.5 h-3.5 text-amber-700" />
-          <span>Cardápio Digital Oficial</span>
-        </div>
+
 
         {/* Store Title Centered */}
         <h1 className={`text-2xl sm:text-3xl font-black text-slate-950 tracking-tight mb-1.5 ${getFontClass(settings.fontFamily)}`}>
