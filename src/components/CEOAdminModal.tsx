@@ -1039,11 +1039,6 @@ export const CEOAdminModal: React.FC<CEOAdminModalProps> = ({
       storeName: toSave.storeName,
       phoneWhatsapp: toSave.phoneWhatsapp,
     });
-    try {
-      const nextUrl = getClientAppUrl(currentStoreId, toSave.storeName);
-      const parsed = new URL(nextUrl);
-      window.history.replaceState({}, '', parsed.pathname + parsed.search);
-    } catch {}
     showSettingsSavedToast();
   };
 

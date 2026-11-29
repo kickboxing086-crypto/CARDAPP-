@@ -175,6 +175,7 @@ export interface UserAccount {
   password?: string; // Sinônimo para compatibilidade total
   plainPasswordEncrypted?: string; // Reversible salted encrypted password for SuperAdmin viewing upon 2-step verification
   authUid?: string; // Firebase Auth UID vinculado para validação nas Firestore Rules
+  storeWriteKey?: string; // Chave criptográfica por loja para persistência segura no Firestore
   role: 'super_admin' | 'store_admin';
   name: string;
   email?: string;

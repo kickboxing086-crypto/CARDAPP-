@@ -61,7 +61,7 @@ import {
   generateSecurePassword,
 } from '../utils/security';
 import { formatCurrency, formatDateTime } from '../utils/formatters';
-import { getClientAppUrl, getClientShareUrl } from '../utils/constants';
+import { getClientAppUrl, getClientShareUrl, getLoginAppUrl } from '../utils/constants';
 import { CredentialSecurityChecklist } from './CredentialSecurityChecklist';
 import { formatBrazilPhoneInput, isValidBrazilPhone, toWhatsAppE164 } from '../utils/phoneUtils';
 import {
@@ -655,7 +655,7 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
       `🏪 *Estabelecimento:* ${acc.storeName}\n` +
       `👤 *Usuário:* ${acc.username}\n` +
       `🔑 *Senha:* ${pass}\n\n` +
-      `🌐 *Acesse pelo link de login:* https://cardapp.us/?view=login\n\n` +
+      `🌐 *Acesse pelo link de login:* ${getLoginAppUrl()}\n\n` +
       `_Guarde estas credenciais com segurança._`;
     try {
       await navigator.clipboard.writeText(text);

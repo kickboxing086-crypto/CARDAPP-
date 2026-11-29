@@ -1,277 +1,187 @@
 {
   "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Registro de UID verificado do Administrador Geral",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 140 },
+        "email": { "type": "string", "format": "email", "maxLength": 140 },
+        "role": { "type": "string", "enum": ["super_admin"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role"]
+    },
     "UserAccount": {
       "title": "UserAccount",
-      "description": "Conta de usuário ou administrador de loja no sistema CARDAPP",
+      "description": "Conta criptografada de usuário ou administrador de loja no sistema CARDAPP",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "description": "Identificador único da conta"
-        },
-        "username": {
-          "type": "string",
-          "description": "Nome de usuário para login",
-          "minLength": 4,
-          "maxLength": 64
-        },
-        "passwordHash": {
-          "type": "string",
-          "description": "Senha ou hash de acesso",
-          "minLength": 6,
-          "maxLength": 128
-        },
-        "role": {
-          "type": "string",
-          "enum": ["super_admin", "store_admin"]
-        },
-        "name": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "storeId": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "storeName": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "planStatus": {
-          "type": "string",
-          "enum": ["ativo", "pendente", "bloqueado"]
-        },
-        "monthlyFee": {
-          "type": "number"
-        },
-        "phoneWhatsapp": {
-          "type": "string",
-          "maxLength": 30
-        },
-        "createdAt": {
-          "type": "string"
-        },
-        "expiresAt": {
-          "type": "string"
-        }
+        "id": { "type": "string", "maxLength": 140 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["super_admin", "store_admin"] },
+        "storeId": { "type": "string", "maxLength": 140 },
+        "authUid": { "type": "string", "maxLength": 140 },
+        "_encrypted": { "type": "boolean" },
+        "_securityVersion": { "type": "string", "maxLength": 80 },
+        "_updatedAt": { "type": "string", "maxLength": 60 },
+        "payload": { "type": "string", "maxLength": 200000 }
       },
-      "required": ["id", "username", "passwordHash", "role", "name", "storeId", "planStatus"]
+      "required": ["id", "username", "role", "storeId", "_encrypted", "payload"]
     },
-    "StoreSettings": {
-      "title": "StoreSettings",
-      "description": "Configurações gerais e regras operacionais da loja",
+    "StoreRoot": {
+      "title": "StoreRoot",
+      "description": "Documento raiz da loja com identificador, nome, ownerUid opcional e writeKeyHash SHA-256 imutável",
       "type": "object",
       "properties": {
-        "storeName": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "tagline": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "logoBase64": {
-          "type": "string"
-        },
-        "instagramHandle": {
-          "type": "string",
-          "maxLength": 80
-        },
-        "phoneWhatsapp": {
-          "type": "string",
-          "maxLength": 30
-        },
-        "address": {
-          "type": "string",
-          "maxLength": 250
-        },
-        "isOpen": {
-          "type": "boolean"
-        },
-        "deliveryFee": {
-          "type": "number"
-        },
-        "estimatedDeliveryTime": {
-          "type": "string",
-          "maxLength": 60
-        },
-        "pixKey": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "pixKeyType": {
-          "type": "string",
-          "enum": ["cpf", "cnpj", "telefone", "email", "aleatoria"]
-        },
-        "minOrderValue": {
-          "type": "number"
-        }
+        "id": { "type": "string", "maxLength": 140 },
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ownerUid": { "type": "string", "maxLength": 140 },
+        "writeKeyHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["storeName", "isOpen", "deliveryFee"]
+      "required": ["id", "storeName", "updatedAt"]
     },
-    "Category": {
-      "title": "Category",
-      "description": "Categoria de produtos do cardápio",
+    "StoreWriteAuth": {
+      "title": "StoreWriteAuth",
+      "description": "Prova criptográfica efêmera somente gravação para autenticar mutações atômicas da loja",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "name": {
-          "type": "string",
-          "maxLength": 64
-        }
+        "proof": { "type": "string", "minLength": 32, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "name"]
+      "required": ["proof", "updatedAt"]
     },
-    "Product": {
-      "title": "Product",
-      "description": "Item comercializado no cardápio",
+    "EncryptedDocument": {
+      "title": "EncryptedDocument",
+      "description": "Envelope criptografado para configurações, categorias, produtos, pedidos e solicitações",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "name": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "description": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "price": {
-          "type": "number"
-        },
-        "category": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "isAvailable": {
-          "type": "boolean"
-        },
-        "imageBase64": {
-          "type": "string"
-        }
+        "id": { "type": "string", "maxLength": 140 },
+        "storeId": { "type": "string", "maxLength": 140 },
+        "_encrypted": { "type": "boolean" },
+        "_securityVersion": { "type": "string", "maxLength": 80 },
+        "_timestamp": { "type": "string", "maxLength": 60 },
+        "payload": { "type": "string", "maxLength": 500000 }
       },
-      "required": ["id", "name", "price", "category", "isAvailable"]
+      "required": ["_encrypted", "payload"]
     },
-    "Order": {
-      "title": "Order",
-      "description": "Pedido do cliente",
+    "OrderStatusPublic": {
+      "title": "OrderStatusPublic",
+      "description": "Espelho público sem PII para acompanhamento ao vivo de pedidos",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "displayId": {
-          "type": "string",
-          "maxLength": 30
-        },
-        "createdAt": {
-          "type": "string"
-        },
-        "dateKey": {
-          "type": "string",
-          "maxLength": 20
-        },
-        "subtotal": {
-          "type": "number"
-        },
-        "deliveryFee": {
-          "type": "number"
-        },
-        "total": {
-          "type": "number"
-        },
-        "status": {
-          "type": "string",
-          "enum": ["recebido", "em_producao", "em_rota", "finalizado"]
-        }
+        "id": { "type": "string", "minLength": 10, "maxLength": 140 },
+        "displayId": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "status": { "type": "string", "enum": ["recebido", "em_producao", "em_rota", "finalizado"] },
+        "deliveryType": { "type": "string", "enum": ["delivery", "retirada", "mesa"] },
+        "statusHistory": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 60 }
       },
-      "required": ["id", "displayId", "subtotal", "total", "status"]
+      "required": ["id", "displayId", "status", "deliveryType", "statusHistory", "updatedAt"]
+    },
+    "SystemConfig": {
+      "title": "SystemConfig",
+      "description": "Configurações globais de planos e WhatsApp de suporte",
+      "type": "object",
+      "properties": {
+        "supportWhatsapp": { "type": "string", "maxLength": 30 },
+        "plans": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
     },
     "EmailVerification": {
       "title": "EmailVerification",
       "description": "Sessão de verificação com código de 6 dígitos enviado por no-reply",
       "type": "object",
       "properties": {
-        "email": {
-          "type": "string"
-        },
-        "code": {
-          "type": "string",
-          "minLength": 6,
-          "maxLength": 6
-        },
-        "createdAt": {
-          "type": "string"
-        },
-        "expiresAt": {
-          "type": "string"
-        },
-        "verified": {
-          "type": "boolean"
-        }
-      },
-      "required": ["email", "code", "createdAt", "expiresAt", "verified"]
+        "verified": { "type": "boolean" },
+        "verifiedAt": { "type": "string", "maxLength": 60 },
+        "_encrypted": { "type": "boolean" },
+        "payload": { "type": "string", "maxLength": 16000 }
+      }
     },
     "StoreSlug": {
       "title": "StoreSlug",
       "description": "Mapeamento público de slug amigável do nome da loja para o storeId",
       "type": "object",
       "properties": {
-        "slug": {
-          "type": "string",
-          "maxLength": 80
-        },
-        "storeId": {
-          "type": "string",
-          "maxLength": 140
-        },
-        "storeName": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "updatedAt": {
-          "type": "string",
-          "maxLength": 60
-        }
+        "slug": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-z0-9-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["slug", "storeId", "storeName", "updatedAt"]
     }
   },
   "firestore": {
+    "/test/connection": {
+      "schema": "SystemConfig",
+      "description": "Documento de teste de conectividade do SDK Firestore"
+    },
+    "/admins/{uid}": {
+      "schema": "AdminRecord",
+      "description": "Registros de UID do Administrador Geral"
+    },
+    "/accounts/{accountId}": {
+      "schema": "UserAccount",
+      "description": "Contas criptografadas de administradores e gerentes de lojas"
+    },
+    "/systemConfig/{configId}": {
+      "schema": "SystemConfig",
+      "description": "Planos de assinatura e configurações gerais da plataforma"
+    },
+    "/accessRequests/{requestId}": {
+      "schema": "EncryptedDocument",
+      "description": "Solicitações de acesso criptografadas"
+    },
     "/email_verifications/{verificationId}": {
       "schema": "EmailVerification",
       "description": "Armazenamento de códigos de 6 dígitos no-reply para validação de email real"
     },
-    "/accounts/{accountId}": {
-      "schema": "UserAccount",
-      "description": "Contas de administradores e gerentes de lojas"
+    "/passwordResets/{emailKey}": {
+      "schema": "EncryptedDocument",
+      "description": "Tokens criptografados de recuperação de senha"
+    },
+    "/mp_payments/{paymentId}": {
+      "schema": "EncryptedDocument",
+      "description": "Registros de pagamento Mercado Pago"
+    },
+    "/orders/{orderId}": {
+      "schema": "EncryptedDocument",
+      "description": "Pedidos legados globais"
     },
     "/storeSlugs/{slug}": {
       "schema": "StoreSlug",
       "description": "Índice público sem PII para resolver links por nome da loja"
     },
-    "/stores/{storeId}/settings/current": {
-      "schema": "StoreSettings",
-      "description": "Configurações da loja"
+    "/stores/{storeId}": {
+      "schema": "StoreRoot",
+      "description": "Metadados raiz e prova de propriedade da loja"
+    },
+    "/stores/{storeId}/_writeAuth/{docId}": {
+      "schema": "StoreWriteAuth",
+      "description": "Subdocumento efêmero somente-gravação para autenticação atômica por chave da loja"
+    },
+    "/stores/{storeId}/settings/{docId}": {
+      "schema": "EncryptedDocument",
+      "description": "Configurações criptografadas da loja"
     },
     "/stores/{storeId}/categories/{categoryId}": {
-      "schema": "Category",
-      "description": "Categorias da loja"
+      "schema": "EncryptedDocument",
+      "description": "Categorias criptografadas da loja"
     },
     "/stores/{storeId}/products/{productId}": {
-      "schema": "Product",
+      "schema": "EncryptedDocument",
       "description": "Produtos cadastrados da loja"
     },
     "/stores/{storeId}/orders/{orderId}": {
-      "schema": "Order",
-      "description": "Pedidos realizados pelos clientes na loja"
+      "schema": "EncryptedDocument",
+      "description": "Pedidos completos criptografados com PII (restritos ao dono/admin)"
+    },
+    "/stores/{storeId}/orderStatus/{orderId}": {
+      "schema": "OrderStatusPublic",
+      "description": "Espelho público de status de entrega sem PII"
     }
   }
 }

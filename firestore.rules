@@ -13,7 +13,15 @@ service cloud.firestore {
       return id is string
         && id.size() >= 1
         && id.size() <= 140
-        && !id.matches('.*(/|\\.\\.).*');
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
     }
 
     function isAdmin() {
@@ -27,7 +35,67 @@ service cloud.firestore {
     function isStoreOwner(storeId) {
       return isSignedIn()
         && exists(/databases/$(database)/documents/stores/$(storeId))
+        && ('ownerUid' in get(/databases/$(database)/documents/stores/$(storeId)).data)
         && get(/databases/$(database)/documents/stores/$(storeId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isValidWriteKeyHash(hash) {
+      return hash is string
+        && hash.size() == 64
+        && hash.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidProofPayload(data) {
+      return data.keys().hasAll(['proof', 'updatedAt'])
+        && data.keys().hasOnly(['proof', 'updatedAt'])
+        && data.proof is string
+        && data.proof.size() >= 32
+        && data.proof.size() <= 128
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function proofMatchesHash(storeId, expectedHash) {
+      return isValidWriteKeyHash(expectedHash)
+        && existsAfter(/databases/$(database)/documents/stores/$(storeId)/_writeAuth/proof)
+        && isValidProofPayload(getAfter(/databases/$(database)/documents/stores/$(storeId)/_writeAuth/proof).data)
+        && hashing.sha256(
+          getAfter(/databases/$(database)/documents/stores/$(storeId)/_writeAuth/proof).data.proof
+        ).toHexString().lower() == expectedHash;
+    }
+
+    function hasValidExistingStoreProof(storeId) {
+      return exists(/databases/$(database)/documents/stores/$(storeId))
+        && ('writeKeyHash' in get(/databases/$(database)/documents/stores/$(storeId)).data)
+        && proofMatchesHash(
+          storeId,
+          get(/databases/$(database)/documents/stores/$(storeId)).data.writeKeyHash
+        );
+    }
+
+    function hasValidAfterStoreProof(storeId) {
+      return existsAfter(/databases/$(database)/documents/stores/$(storeId))
+        && ('writeKeyHash' in getAfter(/databases/$(database)/documents/stores/$(storeId)).data)
+        && proofMatchesHash(
+          storeId,
+          getAfter(/databases/$(database)/documents/stores/$(storeId)).data.writeKeyHash
+        );
+    }
+
+    function canMutateStoreSubresource(storeId) {
+      return isAdmin()
+        || isStoreOwner(storeId)
+        || hasValidAfterStoreProof(storeId);
+    }
+
+    function isValidStoreRootDoc(data, storeId) {
+      return data.keys().hasAll(['id', 'storeName', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'storeName', 'ownerUid', 'writeKeyHash', 'updatedAt'])
+        && data.id is string && data.id == storeId
+        && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 120
+        && data.updatedAt is timestamp && data.updatedAt == request.time
+        && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 140))
+        && (!('writeKeyHash' in data) || isValidWriteKeyHash(data.writeKeyHash));
     }
 
     function isValidEncryptedDoc(data, maxPayloadSize) {
@@ -70,6 +138,7 @@ service cloud.firestore {
         && data.status in ['recebido', 'em_producao', 'em_rota', 'finalizado']
         && data.deliveryType in ['delivery', 'retirada', 'mesa']
         && data.statusHistory is list && data.statusHistory.size() <= 25
+        && (data.statusHistory.size() == 0 || data.statusHistory[0] is map)
         && data.updatedAt is string && data.updatedAt.size() <= 60;
     }
 
@@ -89,7 +158,7 @@ service cloud.firestore {
         && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9-]+$')
         && data.storeId is string && data.storeId.size() >= 1 && data.storeId.size() <= 140
         && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 120
-        && data.updatedAt is string && data.updatedAt.size() <= 60;
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
     }
 
     // ===============================================================
@@ -113,40 +182,40 @@ service cloud.firestore {
         && request.auth.uid == uid
         && request.auth.token.email == 'kickboxing086@gmail.com'
         && request.auth.token.email_verified == true
-        && request.resource.data.keys().hasAll(['uid', 'email', 'role'])
-        && request.resource.data.keys().hasOnly(['uid', 'email', 'role', 'updatedAt'])
-        && request.resource.data.uid == uid
-        && request.resource.data.role == 'super_admin';
+        && incoming().keys().hasAll(['uid', 'email', 'role'])
+        && incoming().keys().hasOnly(['uid', 'email', 'role', 'updatedAt'])
+        && incoming().uid == uid
+        && incoming().role == 'super_admin';
       allow delete: if false;
     }
 
-    // Contas de Lojistas e Admin Geral (sem senhas em texto claro)
+    // Contas de Lojistas e Admin Geral (sem senhas em texto claro, PII isolada)
     match /accounts/{accountId} {
       allow get: if isValidId(accountId)
-        && (isAdmin() || (isSignedIn() && resource.data.authUid == request.auth.uid));
+        && (isAdmin() || (isSignedIn() && existing().authUid == request.auth.uid));
       allow list: if isAdmin();
       allow create: if isValidId(accountId)
-        && isValidEncryptedAccount(request.resource.data)
+        && isValidEncryptedAccount(incoming())
         && (isAdmin() || (
           isSignedIn()
-          && request.resource.data.role == 'store_admin'
-          && request.resource.data.authUid == request.auth.uid
+          && incoming().role == 'store_admin'
+          && incoming().authUid == request.auth.uid
         ));
       allow update: if isValidId(accountId)
-        && isValidEncryptedAccount(request.resource.data)
+        && isValidEncryptedAccount(incoming())
         && (isAdmin() || (
           isSignedIn()
-          && resource.data.authUid == request.auth.uid
-          && request.resource.data.id == resource.data.id
-          && request.resource.data.role == resource.data.role
-          && request.resource.data.storeId == resource.data.storeId
+          && existing().authUid == request.auth.uid
+          && incoming().id == existing().id
+          && incoming().role == existing().role
+          && incoming().storeId == existing().storeId
         ));
       allow delete: if isAdmin();
     }
 
-    // Configurações do Sistema (Chave Pix da Gateway e Planos)
+    // Configurações do Sistema (Planos públicos na leitura; WhatsApp/config restrito)
     match /systemConfig/{configId} {
-      allow get: if configId == 'subscriptionPlans' || isSignedIn();
+      allow get: if isValidId(configId) && (configId == 'subscriptionPlans' || isSignedIn());
       allow list: if isAdmin();
       allow create, update, delete: if isAdmin();
     }
@@ -155,7 +224,7 @@ service cloud.firestore {
     match /accessRequests/{requestId} {
       allow get, list: if isAdmin();
       allow create: if isValidId(requestId)
-        && isValidEncryptedDoc(request.resource.data, 16000);
+        && isValidEncryptedDoc(incoming(), 16000);
       allow update, delete: if isAdmin();
     }
 
@@ -164,7 +233,7 @@ service cloud.firestore {
       allow get: if isValidId(verificationId);
       allow list: if false;
       allow create, update: if isValidId(verificationId)
-        && isValidEmailVerificationDoc(request.resource.data);
+        && isValidEmailVerificationDoc(incoming());
       allow delete: if isAdmin();
     }
 
@@ -173,11 +242,11 @@ service cloud.firestore {
       allow get: if isAdmin();
       allow list: if false;
       allow create: if isValidId(emailKey)
-        && isValidEncryptedDoc(request.resource.data, 8000);
+        && isValidEncryptedDoc(incoming(), 8000);
       allow update, delete: if isAdmin();
     }
 
-    // Pagamentos Gateway & Pedidos legados gravados somente via servidor (Admin SDK)
+    // Pagamentos Gateway & Pedidos legados gravados somente via servidor
     match /mp_payments/{paymentId} {
       allow read: if isAdmin();
       allow write: if false;
@@ -193,41 +262,67 @@ service cloud.firestore {
       allow get: if isValidId(slug);
       allow list: if false;
       allow create: if isValidId(slug)
-        && isSignedIn()
-        && isValidStoreSlugDoc(request.resource.data)
-        && request.resource.data.slug == slug
-        && (isAdmin() || isStoreOwner(request.resource.data.storeId));
+        && isValidStoreSlugDoc(incoming())
+        && incoming().slug == slug
+        && canMutateStoreSubresource(incoming().storeId);
       allow update: if isValidId(slug)
-        && isSignedIn()
-        && isValidStoreSlugDoc(request.resource.data)
-        && request.resource.data.slug == slug
+        && isValidStoreSlugDoc(incoming())
+        && incoming().slug == slug
         && (
           isAdmin()
-          || (isStoreOwner(request.resource.data.storeId) && resource.data.storeId == request.resource.data.storeId)
+          || (
+            existing().storeId == incoming().storeId
+            && canMutateStoreSubresource(existing().storeId)
+          )
         );
-      allow delete: if isAdmin() || (isSignedIn() && isStoreOwner(resource.data.storeId));
+      allow delete: if isAdmin() || (isSignedIn() && isStoreOwner(existing().storeId));
     }
 
-    // Lojas, Cardápio e Pedidos Segregados por Propriedade
+    // Lojas, Cardápio e Pedidos Segregados por Propriedade / Chave Criptográfica
     match /stores/{storeId} {
       allow get: if isValidId(storeId);
       allow list: if isAdmin();
       allow create: if isValidId(storeId)
-        && isSignedIn()
-        && request.resource.data.keys().hasAll(['id', 'storeName'])
-        && request.resource.data.keys().hasOnly(['id', 'storeName', 'ownerUid', 'updatedAt'])
-        && request.resource.data.id == storeId
-        && (isAdmin() || request.resource.data.ownerUid == request.auth.uid);
+        && isValidStoreRootDoc(incoming(), storeId)
+        && (
+          isAdmin()
+          || (isSignedIn() && ('ownerUid' in incoming()) && incoming().ownerUid == request.auth.uid)
+          || (
+            ('writeKeyHash' in incoming())
+            && proofMatchesHash(storeId, incoming().writeKeyHash)
+          )
+        );
       allow update: if isValidId(storeId)
-        && isSignedIn()
-        && request.resource.data.keys().hasAll(['id', 'storeName'])
-        && request.resource.data.keys().hasOnly(['id', 'storeName', 'ownerUid', 'updatedAt'])
-        && request.resource.data.id == storeId
-        && (isAdmin() || (
-          (!('ownerUid' in resource.data) || resource.data.ownerUid == '' || resource.data.ownerUid == request.auth.uid)
-          && request.resource.data.ownerUid == request.auth.uid
-        ));
+        && isValidStoreRootDoc(incoming(), storeId)
+        && incoming().id == existing().id
+        && (
+          !('writeKeyHash' in existing())
+          || (('writeKeyHash' in incoming()) && incoming().writeKeyHash == existing().writeKeyHash)
+        )
+        && (
+          isAdmin()
+          || (
+            isSignedIn()
+            && (!('ownerUid' in existing()) || existing().ownerUid == '' || existing().ownerUid == request.auth.uid)
+            && ('ownerUid' in incoming()) && incoming().ownerUid == request.auth.uid
+          )
+          || hasValidExistingStoreProof(storeId)
+        );
       allow delete: if isAdmin();
+
+      // Prova criptográfica efêmera de escrita (somente gravação, nunca legível)
+      match /_writeAuth/{docId} {
+        allow read: if false;
+        allow create, update: if isValidId(storeId)
+          && docId == 'proof'
+          && isValidProofPayload(incoming())
+          && existsAfter(/databases/$(database)/documents/stores/$(storeId))
+          && ('writeKeyHash' in getAfter(/databases/$(database)/documents/stores/$(storeId)).data)
+          && isValidWriteKeyHash(getAfter(/databases/$(database)/documents/stores/$(storeId)).data.writeKeyHash)
+          && hashing.sha256(incoming().proof).toHexString().lower()
+            == getAfter(/databases/$(database)/documents/stores/$(storeId)).data.writeKeyHash;
+        allow delete: if false;
+      }
 
       // Configurações da loja (público lê para exibir cardápio; somente dono/admin altera)
       match /settings/{docId} {
@@ -235,8 +330,8 @@ service cloud.firestore {
         allow list: if false;
         allow create, update: if isValidId(storeId)
           && isValidId(docId)
-          && (isAdmin() || isStoreOwner(storeId))
-          && isValidEncryptedDoc(request.resource.data, 350000);
+          && canMutateStoreSubresource(storeId)
+          && isValidEncryptedDoc(incoming(), 350000);
         allow delete: if isAdmin();
       }
 
@@ -245,9 +340,9 @@ service cloud.firestore {
         allow get, list: if isValidId(storeId);
         allow create, update: if isValidId(storeId)
           && isValidId(categoryId)
-          && (isAdmin() || isStoreOwner(storeId))
-          && isValidEncryptedDoc(request.resource.data, 16000);
-        allow delete: if isValidId(storeId) && (isAdmin() || isStoreOwner(storeId));
+          && canMutateStoreSubresource(storeId)
+          && isValidEncryptedDoc(incoming(), 16000);
+        allow delete: if isValidId(storeId) && isValidId(categoryId) && canMutateStoreSubresource(storeId);
       }
 
       // Produtos do cardápio
@@ -255,9 +350,9 @@ service cloud.firestore {
         allow get, list: if isValidId(storeId);
         allow create, update: if isValidId(storeId)
           && isValidId(productId)
-          && (isAdmin() || isStoreOwner(storeId))
-          && isValidEncryptedDoc(request.resource.data, 500000);
-        allow delete: if isValidId(storeId) && (isAdmin() || isStoreOwner(storeId));
+          && canMutateStoreSubresource(storeId)
+          && isValidEncryptedDoc(incoming(), 500000);
+        allow delete: if isValidId(storeId) && isValidId(productId) && canMutateStoreSubresource(storeId);
       }
 
       // Pedidos completos com PII de clientes (nome, telefone, endereço):
@@ -267,12 +362,12 @@ service cloud.firestore {
         allow create: if isValidId(storeId)
           && isValidId(orderId)
           && orderId.size() >= 10
-          && isValidEncryptedDoc(request.resource.data, 200000);
+          && isValidEncryptedDoc(incoming(), 200000);
         allow update: if isValidId(storeId)
           && isValidId(orderId)
           && (isAdmin() || isStoreOwner(storeId))
-          && isValidEncryptedDoc(request.resource.data, 200000);
-        allow delete: if isValidId(storeId) && (isAdmin() || isStoreOwner(storeId));
+          && isValidEncryptedDoc(incoming(), 200000);
+        allow delete: if isValidId(storeId) && isValidId(orderId) && (isAdmin() || isStoreOwner(storeId));
       }
 
       // Espelho público de status de entrega (SEM PII — apenas id, displayId, status e histórico)
@@ -282,19 +377,18 @@ service cloud.firestore {
         allow create: if isValidId(storeId)
           && isValidId(orderId)
           && orderId.size() >= 10
-          && isValidOrderStatusDoc(request.resource.data)
-          && request.resource.data.id == orderId
+          && isValidOrderStatusDoc(incoming())
+          && incoming().id == orderId
           && (
-            request.resource.data.status == 'recebido'
-            || isAdmin()
-            || isStoreOwner(storeId)
+            incoming().status == 'recebido'
+            || canMutateStoreSubresource(storeId)
           );
         allow update: if isValidId(storeId)
           && isValidId(orderId)
-          && (isAdmin() || isStoreOwner(storeId))
-          && isValidOrderStatusDoc(request.resource.data)
-          && request.resource.data.id == orderId;
-        allow delete: if isValidId(storeId) && (isAdmin() || isStoreOwner(storeId));
+          && canMutateStoreSubresource(storeId)
+          && isValidOrderStatusDoc(incoming())
+          && incoming().id == orderId;
+        allow delete: if isValidId(storeId) && isValidId(orderId) && canMutateStoreSubresource(storeId);
       }
     }
   }

@@ -1,10 +1,6 @@
 import { collection, doc, setDoc, deleteDoc, onSnapshot, getDocs } from 'firebase/firestore';
 import {
   onAuthStateChanged,
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  signInAnonymously,
-  signOut,
   User as FirebaseUser,
 } from 'firebase/auth';
 import { db, auth } from '../firebase';
@@ -540,6 +536,10 @@ class AccountService {
           }
         } catch {}
 
+        if (this.currentSession?.storeId && this.currentSession?.storeWriteKey) {
+          storageService.setStoreWriteKey(this.currentSession.storeId, this.currentSession.storeWriteKey);
+        }
+
         storageService.setAuthContext(
           this.currentSession?.role || null,
           this.currentSession?.storeId || null
@@ -775,14 +775,9 @@ class AccountService {
     }
   }
 
-  private async getDeterministicAuthPassword(seed: string): Promise<string> {
-    const hash = await sha256HexAsync(seed.toLowerCase().trim() + '_cardapp_salt_2026');
-    return 'Cp!' + hash.slice(0, 16) + '9a';
-  }
-
   public async ensureFirebaseAuthForSession(
     user: UserAccount,
-    rawPassword?: string
+    _rawPassword?: string
   ): Promise<FirebaseUser | null> {
     if (!user) return auth.currentUser;
 
@@ -793,58 +788,22 @@ class AccountService {
     const run = async (): Promise<FirebaseUser | null> => {
       if (user.role === 'super_admin') {
         this.refreshAccountsFromRemote(true).catch(() => {});
-        if (auth.currentUser) return auth.currentUser;
-        if (user.email && rawPassword) {
-          try {
-            const cred = await signInWithEmailAndPassword(auth, user.email, rawPassword);
-            if (cred.user) {
-              this.syncWithFirebaseUser(cred.user);
-              return cred.user;
-            }
-          } catch {}
-        }
         return auth.currentUser;
       }
 
-      // Sincroniza sempre a conta e os dados da loja para o servidor backend instantaneamente
+      if (user.storeId && user.storeWriteKey) {
+        storageService.setStoreWriteKey(user.storeId, user.storeWriteKey);
+      }
+
+      // Sincroniza sempre a conta e os dados da loja para o servidor e Firestore
       this.syncAccountToServer(user).catch(() => {});
       if (user.storeId && user.storeId !== 'default_store' && user.storeId !== 'master_admin') {
         storageService.syncStoreToServer(user.storeId).catch(() => {});
-      }
-
-      const isGoogleSignedIn =
-        Boolean(auth.currentUser) &&
-        auth.currentUser!.providerData?.some((p) => p.providerId === 'google.com');
-
-      if (
-        !isGoogleSignedIn &&
-        auth.currentUser &&
-        user.authUid &&
-        auth.currentUser.uid !== user.authUid
-      ) {
-        try {
-          await signOut(auth);
-        } catch {}
-      }
-
-      if (!auth.currentUser) {
-        try {
-          await signInAnonymously(auth);
-        } catch {
-          try {
-            const synthEmail = `${user.id.replace(/[^a-zA-Z0-9_-]/g, '')}@client.cardapp.app`;
-            const synthPass = await this.getDeterministicAuthPassword(user.id);
-            try {
-              await signInWithEmailAndPassword(auth, synthEmail, synthPass);
-            } catch {
-              await createUserWithEmailAndPassword(auth, synthEmail, synthPass);
-            }
-          } catch {}
-        }
+        await storageService.syncAllStoreDataToFirestore(user.storeId, user.storeName);
       }
 
       const fbUser = auth.currentUser;
-      if (fbUser) {
+      if (fbUser && user.authUid !== fbUser.uid) {
         const updatedUser: UserAccount = { ...user, authUid: fbUser.uid };
         if (this.currentSession?.id === user.id) {
           this.currentSession = updatedUser;
@@ -854,9 +813,6 @@ class AccountService {
         this.saveToStorage();
         setDoc(doc(db, 'accounts', user.id), encryptAccountForFirestore(updatedUser), { merge: true }).catch(() => {});
         this.syncAccountToServer(updatedUser).catch(() => {});
-        if (user.storeId && user.storeId !== 'default_store' && user.storeId !== 'master_admin') {
-          await storageService.syncAllStoreDataToFirestore(user.storeId, user.storeName);
-        }
       }
 
       return auth.currentUser;
@@ -928,14 +884,18 @@ class AccountService {
   }
 
   public async syncAllLocalStoresToFirestore(): Promise<number> {
-    if (!auth.currentUser) return 0;
     let count = 0;
     const storeAccounts = this.accounts.filter(
       (a) => a.role === 'store_admin' && a.storeId && a.storeId !== 'default_store' && a.storeId !== 'master_admin'
     );
     for (const acc of storeAccounts) {
       try {
-        await setDoc(doc(db, 'accounts', acc.id), encryptAccountForFirestore(acc), { merge: true }).catch(() => {});
+        if (acc.storeWriteKey) {
+          storageService.setStoreWriteKey(acc.storeId, acc.storeWriteKey);
+        }
+        if (auth.currentUser) {
+          await setDoc(doc(db, 'accounts', acc.id), encryptAccountForFirestore(acc), { merge: true }).catch(() => {});
+        }
         const ok = await storageService.syncAllStoreDataToFirestore(acc.storeId, acc.storeName);
         if (ok) count++;
       } catch {}
@@ -1198,6 +1158,15 @@ class AccountService {
       };
     }
 
+    const existingLocalKey =
+      user.storeId && !user.storeWriteKey ? storageService.getStoreWriteKey(user.storeId) : null;
+    if (existingLocalKey) {
+      user = { ...user, storeWriteKey: existingLocalKey };
+    }
+    if (user.storeId && user.storeWriteKey) {
+      storageService.setStoreWriteKey(user.storeId, user.storeWriteKey);
+    }
+
     this.accounts[userIndex] = user;
     this.saveToStorage();
     if (user.role !== 'super_admin') {
@@ -1277,6 +1246,9 @@ class AccountService {
     } catch {}
 
     const sanitizedTarget = sanitizeAccountForStorage(target);
+    if (sanitizedTarget.storeId && sanitizedTarget.storeWriteKey) {
+      storageService.setStoreWriteKey(sanitizedTarget.storeId, sanitizedTarget.storeWriteKey);
+    }
     this.currentSession = sanitizedTarget;
     try {
       localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(sanitizedTarget));
@@ -1307,6 +1279,9 @@ class AccountService {
 
   public switchSession(user: UserAccount) {
     const cleanUser = sanitizeAccountForStorage(user);
+    if (cleanUser.storeId && cleanUser.storeWriteKey) {
+      storageService.setStoreWriteKey(cleanUser.storeId, cleanUser.storeWriteKey);
+    }
     this.currentSession = cleanUser;
     try { localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(cleanUser)); } catch {}
     storageService.setAuthContext(
@@ -1394,6 +1369,9 @@ class AccountService {
       uniqueCode = generateRandomUserCode();
     }
 
+    const storeId = `store_${Date.now()}`;
+    const storeWriteKey = storageService.generateWriteKey();
+
     const newAccount: UserAccount = {
       id: newAccountId,
       userCode: uniqueCode,
@@ -1403,11 +1381,12 @@ class AccountService {
       password: data.password,
       plainPasswordEncrypted: encryptString(data.password),
       authUid: auth.currentUser?.uid,
+      storeWriteKey,
       role: 'store_admin',
       name: data.name,
       email: data.email?.trim().toLowerCase() || '',
       emailVerified: true,
-      storeId: `store_${Date.now()}`,
+      storeId,
       storeName: data.storeName,
       planStatus: data.planStatus || 'ativo',
       planTier: resolvedTier,
@@ -1437,18 +1416,23 @@ class AccountService {
       }
     } catch {}
 
-    storageService.initializeNewStore(newAccount.storeId, newAccount.storeName, newAccount.phoneWhatsapp, {
-      logoBase64: data.logoBase64,
-      address: data.address,
-      tagline: data.tagline,
-      instagramHandle: data.instagramHandle,
-    });
+    storageService.initializeNewStore(
+      newAccount.storeId,
+      newAccount.storeName,
+      newAccount.phoneWhatsapp,
+      {
+        logoBase64: data.logoBase64,
+        address: data.address,
+        tagline: data.tagline,
+        instagramHandle: data.instagramHandle,
+      },
+      storeWriteKey
+    );
 
     if (this.currentSession?.role !== 'super_admin') {
       this.ensureFirebaseAuthForSession(newAccount, data.password).catch(() => {});
     } else if (auth.currentUser) {
       setDoc(doc(db, 'accounts', newAccount.id), encryptAccountForFirestore(newAccount)).catch(() => {});
-      storageService.syncAllStoreDataToFirestore(newAccount.storeId, newAccount.storeName).catch(() => {});
     }
 
     return { success: true, message: 'Conta gerada com sucesso!', account: newAccount };

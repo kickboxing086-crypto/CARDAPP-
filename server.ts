@@ -31,6 +31,7 @@ try {
 
 // Inicializa Firebase Admin de forma segura
 let db: Firestore | null = null;
+let adminFirestoreAvailable = false;
 try {
   admin.initializeApp({
     credential: admin.applicationDefault(),
@@ -39,8 +40,22 @@ try {
   db = firebaseConfig.firestoreDatabaseId
     ? getFirestore(firebaseConfig.firestoreDatabaseId)
     : getFirestore();
+  adminFirestoreAvailable = Boolean(db);
 } catch (e) {
   console.warn('[Server] Firebase Admin init notice:', e);
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = (err as { code?: unknown }).code;
+  const msg = String((err as { message?: unknown }).message || '').toLowerCase();
+  return (
+    code === 7 ||
+    code === 'permission-denied' ||
+    msg.includes('permission_denied') ||
+    msg.includes('permission-denied') ||
+    msg.includes('insufficient permissions')
+  );
 }
 
 const app = express();
@@ -279,7 +294,7 @@ loadSystemConfigFromDisk();
 
 app.get('/api/system-config', async (_req, res) => {
   try {
-    if (db) {
+    if (db && adminFirestoreAvailable) {
       try {
         const snap = await db.collection('systemConfig').doc('platformSettings').get();
         if (snap.exists) {
@@ -297,8 +312,10 @@ app.get('/api/system-config', async (_req, res) => {
           }
         }
         saveSystemConfigToDisk();
-      } catch {
-        // ignore
+      } catch (e) {
+        if (isPermissionDeniedError(e)) {
+          adminFirestoreAvailable = false;
+        }
       }
     }
     return res.json({
@@ -330,7 +347,7 @@ app.post('/api/system-config', async (req, res) => {
     memorySystemConfig.updatedAt = new Date().toISOString();
     saveSystemConfigToDisk();
 
-    if (db) {
+    if (db && adminFirestoreAvailable) {
       try {
         await db.collection('systemConfig').doc('platformSettings').set(
           {
@@ -349,7 +366,11 @@ app.post('/api/system-config', async (req, res) => {
           );
         }
       } catch (e) {
-        console.warn('[Server DB] Firestore systemConfig sync notice:', e);
+        if (isPermissionDeniedError(e)) {
+          adminFirestoreAvailable = false;
+        } else {
+          console.warn('[Server DB] Firestore systemConfig sync notice:', e);
+        }
       }
     }
 
@@ -447,8 +468,17 @@ function cleanTargetParam(rawTarget: string): string {
 // API: Sincronizar dados completos da loja do CEO para o servidor
 app.post('/api/stores/sync', async (req, res) => {
   try {
-    const { storeId, storeName, settings, categories, products, slug: customSlug } = req.body;
-    if (!storeId || typeof storeId !== 'string') {
+    const { storeId, storeName, settings, categories, products, slug: customSlug } = req.body || {};
+    if (
+      !storeId ||
+      typeof storeId !== 'string' ||
+      storeId.length > 120 ||
+      storeId.includes('..') ||
+      storeId.includes('/') ||
+      storeId === '__proto__' ||
+      storeId === 'constructor' ||
+      storeId === 'prototype'
+    ) {
       return res.status(400).json({ success: false, message: 'storeId inválido.' });
     }
 
@@ -508,8 +538,8 @@ app.post('/api/stores/sync', async (req, res) => {
     memoryStores[storeId] = updatedStore;
     saveStoresToDisk();
 
-    // Persistir permanentemente no Firestore Admin SDK (acessível entre múltiplos dispositivos e instâncias)
-    if (db) {
+    // Persistir permanentemente no Firestore Admin SDK quando disponível
+    if (db && adminFirestoreAvailable) {
       try {
         await db.collection('stores').doc(storeId).set({
           id: storeId,
@@ -541,7 +571,11 @@ app.post('/api/stores/sync', async (req, res) => {
           }
         }
       } catch (cloudErr) {
-        console.warn('[Server DB] Error persisting store to cloud Firestore:', cloudErr);
+        if (isPermissionDeniedError(cloudErr)) {
+          adminFirestoreAvailable = false;
+        } else {
+          console.warn('[Server DB] Error persisting store to cloud Firestore:', cloudErr);
+        }
       }
     }
 
@@ -617,7 +651,7 @@ async function findServerStoreByTargetAsync(rawTarget: string): Promise<ServerSt
   const targetLower = target.toLowerCase();
   const targetSlug = slugify(target);
 
-  if (db) {
+  if (db && adminFirestoreAvailable) {
     try {
       // 1. Tentar carregar pelo slug registrado
       if (targetSlug && targetSlug.length >= 2) {
@@ -696,7 +730,11 @@ async function findServerStoreByTargetAsync(rawTarget: string): Promise<ServerSt
         }
       }
     } catch (e) {
-      console.warn('[Server DB] Error querying Firestore fallback:', e);
+      if (isPermissionDeniedError(e)) {
+        adminFirestoreAvailable = false;
+      } else {
+        console.warn('[Server DB] Error querying Firestore fallback:', e);
+      }
     }
   }
 
@@ -978,8 +1016,8 @@ async function startServer() {
     return true;
   };
 
-  // Pré-aquecer lojas salvas no Firestore para a memória do servidor
-  if (db) {
+  // Pré-aquecer lojas salvas no Firestore para a memória do servidor quando disponível
+  if (db && adminFirestoreAvailable) {
     try {
       const snap = await db.collection('stores').limit(100).get();
       for (const d of snap.docs) {
@@ -1002,7 +1040,11 @@ async function startServer() {
       saveStoresToDisk();
       console.log(`[Server DB] Hydrated ${Object.keys(memoryStores).length} stores into memory.`);
     } catch (e) {
-      console.warn('[Server DB] Startup Firestore hydration notice:', e);
+      if (isPermissionDeniedError(e)) {
+        adminFirestoreAvailable = false;
+      } else {
+        console.warn('[Server DB] Startup Firestore hydration notice:', e);
+      }
     }
   }
 
