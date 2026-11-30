@@ -78,10 +78,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const [loginError, setLoginError] = useState('');
   const [isLoginLoading, setIsLoginLoading] = useState(false);
 
-  // Cadastro Passo a Passo
-  const [wizardStep, setWizardStep] = useState<1 | 2 | 3 | 4 | 5 | 6 | 7 | 8>(() => {
-    const s = initialDraft?.wizardStep;
-    if (s && s >= 1 && s <= 8) return s;
+  // Cadastro Passo a Passo (2 em 2 campos)
+  const [wizardStep, setWizardStep] = useState<1 | 2 | 3 | 4>(() => {
+    const s = Number(initialDraft?.wizardStep);
+    if (s >= 1 && s <= 4) return s as 1 | 2 | 3 | 4;
+    if (s > 4) return 4;
     return 1;
   });
   const [regName, setRegName] = useState(() => initialDraft?.regName || '');
@@ -303,7 +304,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     }
   };
 
-  // Avançar no Wizard de Cadastro (Obrigações da Loja -> Credenciais de Acesso)
+  // Avançar no Wizard de Cadastro (2 em 2 campos -> botão Prosseguir)
   const handleNextWizardStep = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setRegError('');
@@ -313,30 +314,26 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         setRegError('Por favor, informe seu nome completo (mínimo de 3 letras).');
         return;
       }
-      setWizardStep(2);
-    } else if (wizardStep === 2) {
       if (!regStoreName.trim() || regStoreName.trim().length < 2) {
-        setRegError('Por favor, informe o nome do seu estabelecimento.');
+        setRegError('Por favor, informe o nome do seu estabelecimento / loja.');
         return;
       }
+      setWizardStep(2);
+    } else if (wizardStep === 2) {
       if (!regAddress.trim() || regAddress.trim().length < 5) {
         setRegError('Por favor, informe o endereço completo da loja (Rua, número e bairro/cidade).');
         return;
       }
-      setWizardStep(3);
-    } else if (wizardStep === 3) {
       if (!regLogoBase64 || !regLogoBase64.trim()) {
-        setRegError('A foto de perfil (logomarca) da loja é obrigatória antes de criar seu acesso.');
+        setRegError('A foto de perfil (logomarca) da loja é obrigatória antes de prosseguir.');
         return;
       }
-      setWizardStep(4);
-    } else if (wizardStep === 4) {
+      setWizardStep(3);
+    } else if (wizardStep === 3) {
       if (!regPhone.trim() || !isValidBrazilPhone(regPhone)) {
         setRegError('Por favor, informe um número de WhatsApp válido com DDD (Ex: (11) 98765-4321).');
         return;
       }
-      setWizardStep(5);
-    } else if (wizardStep === 5) {
       const cleanEmail = regEmail.trim().toLowerCase();
       if (!cleanEmail) {
         setRegError('O e-mail é obrigatório para identificar e recuperar sua conta com segurança.');
@@ -347,55 +344,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         setRegError(validation.errorMessage || 'Por favor, informe um endereço de e-mail válido.');
         return;
       }
-      setWizardStep(6);
-    } else if (wizardStep === 6) {
-      if (!usernameSecurity.isValid) {
-        if (usernameHasAccents) {
-          setRegError('Não é permitido adicionar acentos nem cedilhas no nome de usuário.');
-        } else if (!usernameSecurity.hasMaxLength) {
-          setRegError('O nome de usuário não pode passar de 8 caracteres.');
-        } else if (!usernameSecurity.hasMinLength) {
-          setRegError('O nome de usuário precisa ter pelo menos 4 caracteres (máximo 8).');
-        } else if (!usernameSecurity.hasUppercase) {
-          setRegError('O nome de usuário precisa conter pelo menos uma letra MAIÚSCULA (A-Z).');
-        } else if (!usernameSecurity.hasLowercase) {
-          setRegError('O nome de usuário precisa conter pelo menos uma letra MINÚSCULA (a-z).');
-        } else if (!usernameSecurity.hasNumber) {
-          setRegError('O nome de usuário precisa conter pelo menos um NÚMERO (0-9).');
-        } else if (!usernameSecurity.hasSpecialChar) {
-          setRegError('O nome de usuário precisa conter pelo menos um CARACTERE ESPECIAL (@, #, $, %, &, *, !, _, etc).');
-        } else if (!usernameSecurity.hasNoSpaces) {
-          setRegError('Não é permitido espaços no nome de usuário.');
-        } else {
-          setRegError('Preencha todos os requisitos obrigatórios do nome de usuário.');
-        }
-        return;
-      }
-      setWizardStep(7);
-    } else if (wizardStep === 7) {
-      if (!passwordSecurity.isValid) {
-        if (passwordHasAccents) {
-          setRegError('Não é permitido adicionar acentos nem cedilhas na senha.');
-        } else if (!passwordSecurity.hasMaxLength) {
-          setRegError('A senha não pode passar de 8 caracteres.');
-        } else if (!passwordSecurity.hasMinLength) {
-          setRegError('A senha precisa ter pelo menos 4 caracteres (máximo 8).');
-        } else if (!passwordSecurity.hasUppercase) {
-          setRegError('A senha precisa conter pelo menos uma letra MAIÚSCULA (A-Z).');
-        } else if (!passwordSecurity.hasLowercase) {
-          setRegError('A senha precisa conter pelo menos uma letra MINÚSCULA (a-z).');
-        } else if (!passwordSecurity.hasNumber) {
-          setRegError('A senha precisa conter pelo menos um número (0-9).');
-        } else if (!passwordSecurity.hasSpecialChar) {
-          setRegError('A senha precisa conter pelo menos um caractere especial (@, #, $, %, etc).');
-        } else if (!passwordSecurity.hasNoSpaces) {
-          setRegError('Não é permitido espaços na senha.');
-        } else {
-          setRegError('Preencha todos os requisitos de segurança da senha.');
-        }
-        return;
-      }
-      setWizardStep(8);
+      setWizardStep(4);
+    } else if (wizardStep === 4) {
+      handleFinishRegistration();
     }
   };
 
@@ -403,7 +354,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const handlePrevWizardStep = () => {
     setRegError('');
     if (wizardStep > 1) {
-      setWizardStep((prev) => (prev - 1) as 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8);
+      setWizardStep((prev) => (prev - 1) as 1 | 2 | 3 | 4);
     }
   };
 
@@ -412,35 +363,65 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     if (e) e.preventDefault();
     setRegError('');
 
+    if (!regName.trim() || regName.trim().length < 3) {
+      setWizardStep(1);
+      setRegError('Informe seu nome completo antes de concluir o cadastro.');
+      return;
+    }
+
     if (!regStoreName.trim() || regStoreName.trim().length < 2) {
-      setWizardStep(2);
+      setWizardStep(1);
       setRegError('Informe o nome do estabelecimento antes de criar seu acesso.');
       return;
     }
 
+    if (!regAddress.trim() || regAddress.trim().length < 5) {
+      setWizardStep(2);
+      setRegError('Informe o endereço completo da loja antes de concluir o cadastro.');
+      return;
+    }
+
     if (!regLogoBase64 || !regLogoBase64.trim()) {
-      setWizardStep(3);
+      setWizardStep(2);
       setRegError('Envie a foto de perfil da sua loja antes de finalizar o cadastro.');
+      return;
+    }
+
+    if (!regPhone.trim() || !isValidBrazilPhone(regPhone)) {
+      setWizardStep(3);
+      setRegError('Informe um WhatsApp válido com DDD antes de concluir o cadastro.');
       return;
     }
 
     const normalizedEmail = regEmail.trim().toLowerCase();
     const emailValidation = emailVerificationService.validateEmail(normalizedEmail);
     if (!normalizedEmail || !emailValidation.isValid) {
-      setWizardStep(5);
+      setWizardStep(3);
       setRegError(emailValidation.errorMessage || 'Informe um e-mail válido antes de concluir o cadastro.');
       return;
     }
 
     if (!usernameSecurity.isValid) {
-      setWizardStep(6);
-      setRegError('Verifique os requisitos do nome de usuário (máximo 8 caracteres).');
+      setWizardStep(4);
+      if (usernameHasAccents) {
+        setRegError('Não é permitido adicionar acentos nem cedilhas no nome de usuário.');
+      } else if (regUsername.trim().length !== 8) {
+        setRegError(`O nome de usuário deve ter exatamente 8 caracteres (digitado ${regUsername.trim().length}/8).`);
+      } else {
+        setRegError('Verifique todos os requisitos do nome de usuário (8 caracteres, maiúscula, minúscula, número e especial).');
+      }
       return;
     }
 
     if (!passwordSecurity.isValid) {
-      setWizardStep(7);
-      setRegError('Verifique os requisitos da senha (máximo 8 caracteres).');
+      setWizardStep(4);
+      if (passwordHasAccents) {
+        setRegError('Não é permitido adicionar acentos nem cedilhas na senha.');
+      } else if (regPassword.length !== 8) {
+        setRegError(`A senha deve ter exatamente 8 caracteres (digitado ${regPassword.length}/8).`);
+      } else {
+        setRegError('Verifique todos os requisitos da senha (8 caracteres, maiúscula, minúscula, número e especial).');
+      }
       return;
     }
 
@@ -641,19 +622,19 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           )}
         </div>
 
-        <h2 className="text-lg sm:text-xl font-black tracking-tight font-display">
+        <h2 className="text-base sm:text-lg font-bold tracking-tight font-display">
           {activeMode === 'login'
             ? 'Acessar Minha Conta'
             : activeMode === 'recover'
             ? 'Recuperação de Conta'
             : 'Cadastro da Loja'}
         </h2>
-        <p className="text-xs text-slate-950 font-medium mt-0.5">
+        <p className="text-xs text-slate-900 font-medium mt-0.5">
           {activeMode === 'login'
             ? 'Área de acesso para o lojista e administrador'
             : activeMode === 'recover'
             ? 'Recupere sua senha via E-mail ou Nome de Usuário'
-            : 'Preenchimento passo a passo para criar e ativar seu cardápio'}
+            : 'Preencha 2 informações por vez e clique em Prosseguir'}
         </p>
 
         {/* Tab Switcher: Login vs Cadastro */}
@@ -812,31 +793,27 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         )}
 
         {/* ============================================================== */}
-        {/* ABA 2: CADASTRO PASSO A PASSO (OBRIGAÇÕES DA LOJA -> ACESSO)   */}
+        {/* ABA 2: CADASTRO DE 2 EM 2 CAMPOS COM BOTÃO PROSSEGUIR          */}
         {/* ============================================================== */}
         {activeMode === 'register' && (
           <div className="space-y-4">
-            {/* Barra de Progresso do Wizard (1 a 8) */}
+            {/* Barra de Progresso do Wizard (1 a 4) */}
             <div className="space-y-1.5 pb-1">
-              <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
-                <span className="uppercase tracking-wider text-amber-800">
-                  Etapa {wizardStep} de 8
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                <span className="text-amber-800 font-bold">
+                  Etapa {wizardStep} de 4
                 </span>
-                <span className="text-slate-500 font-medium">
-                  {wizardStep === 1 && '1. Seu Nome'}
-                  {wizardStep === 2 && '2. Dados da Loja'}
-                  {wizardStep === 3 && '3. Foto de Perfil'}
-                  {wizardStep === 4 && '4. WhatsApp'}
-                  {wizardStep === 5 && '5. E-mail Obrigatório'}
-                  {wizardStep === 6 && '6. Usuário (até 8 caract.)'}
-                  {wizardStep === 7 && '7. Senha (até 8 caract.)'}
-                  {wizardStep === 8 && '8. Ativação'}
+                <span className="text-slate-600">
+                  {wizardStep === 1 && 'Nome e Loja'}
+                  {wizardStep === 2 && 'Endereço e Foto'}
+                  {wizardStep === 3 && 'WhatsApp e E-mail'}
+                  {wizardStep === 4 && 'Usuário e Senha (8 caract.)'}
                 </span>
               </div>
-              <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden border border-slate-200">
+              <div className="w-full bg-amber-100 rounded-full h-2 overflow-hidden border border-amber-200">
                 <div
                   className="bg-amber-400 h-full transition-all duration-300 rounded-full"
-                  style={{ width: `${(wizardStep / 8) * 100}%` }}
+                  style={{ width: `${(wizardStep / 4) * 100}%` }}
                 />
               </div>
             </div>
@@ -849,81 +826,47 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               </div>
             )}
 
-            {/* ETAPA 1: NOME DO RESPONSÁVEL */}
+            {/* ETAPA 1 DE 4: SEU NOME + NOME DA LOJA */}
             {wizardStep === 1 && (
               <form onSubmit={handleNextWizardStep} className="space-y-4 animate-in fade-in duration-150">
                 <div className="space-y-1">
-                  <span className="text-[10px] font-bold uppercase text-amber-700 tracking-wider block">
-                    Etapa 1 de 8 • Titular da Loja (CEO)
-                  </span>
-                  <h3 className="text-base sm:text-lg font-black text-slate-950 font-display">
-                    Como você se chama?
+                  <h3 className="text-sm sm:text-base font-bold text-slate-950 font-display">
+                    Dados iniciais da sua loja
                   </h3>
-                  <p className="text-xs text-slate-500">
-                    Informe seu nome completo para a identificação oficial da sua conta.
+                  <p className="text-xs text-slate-600">
+                    Informe seu nome completo e o nome do seu estabelecimento.
                   </p>
                 </div>
 
-                <div className="space-y-1.5 pt-1">
-                  <label className="block text-xs font-bold text-slate-800">
-                    Seu Nome Completo *
-                  </label>
-                  <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                      <User className="w-4 h-4" />
-                    </div>
-                    <input
-                      type="text"
-                      name="cardapp-owner-name"
-                      autoComplete="off"
-                      autoFocus
-                      required
-                      value={regName}
-                      onChange={(e) => {
-                        setRegName(e.target.value);
-                        setRegError('');
-                      }}
-                      placeholder="Digite seu nome completo"
-                      className="w-full pl-10 pr-3 py-3 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold focus:outline-none focus:border-amber-500 focus:bg-white text-slate-900"
-                    />
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-3.5 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs uppercase tracking-wide flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer active:scale-98"
-                >
-                  <span>Continuar para Obrigações da Loja</span>
-                  <ArrowRight className="w-4 h-4 stroke-[2.5]" />
-                </button>
-              </form>
-            )}
-
-            {/* ETAPA 2: OBRIGAÇÕES DA LOJA (NOME DO ESTABELECIMENTO + ENDEREÇO + DETALHES) */}
-            {wizardStep === 2 && (
-              <form onSubmit={handleNextWizardStep} className="space-y-4 animate-in fade-in duration-150">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] font-bold uppercase text-amber-700 tracking-wider">
-                      Etapa 2 de 8 • Obrigações da Loja
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-black uppercase">
-                      Obrigatório
-                    </span>
-                  </div>
-                  <h3 className="text-base sm:text-lg font-black text-slate-950 font-display">
-                    Preencha os dados do seu estabelecimento
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Antes de criar seu acesso, precisamos identificar sua loja no cardápio digital.
-                  </p>
-                </div>
-
-                <div className="space-y-3 pt-1">
-                  {/* Nome do Estabelecimento */}
+                <div className="space-y-3">
                   <div className="space-y-1">
-                    <label className="block text-xs font-bold text-slate-800">
-                      Nome do Estabelecimento / Loja *
+                    <label className="block text-xs font-semibold text-slate-800">
+                      1. Seu Nome Completo *
+                    </label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                        <User className="w-4 h-4" />
+                      </div>
+                      <input
+                        type="text"
+                        name="cardapp-owner-name"
+                        autoComplete="off"
+                        autoFocus
+                        required
+                        value={regName}
+                        onChange={(e) => {
+                          setRegName(e.target.value);
+                          setRegError('');
+                        }}
+                        placeholder="Digite seu nome completo"
+                        className="w-full pl-10 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-medium focus:outline-none focus:border-amber-500 focus:bg-white text-slate-900"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-xs font-semibold text-slate-800">
+                      2. Nome da Loja / Estabelecimento *
                     </label>
                     <div className="relative">
                       <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
@@ -931,23 +874,62 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                       </div>
                       <input
                         type="text"
-                        autoFocus
                         required
                         value={regStoreName}
                         onChange={(e) => {
                           setRegStoreName(e.target.value);
                           setRegError('');
                         }}
-                        placeholder="Ex: Pizzaria & Forneria Bella Massa"
-                        className="w-full pl-10 pr-3 py-3 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold focus:outline-none focus:border-amber-500 focus:bg-white text-slate-900"
+                        placeholder="Ex: Pizzaria Bella Massa"
+                        className="w-full pl-10 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-medium focus:outline-none focus:border-amber-500 focus:bg-white text-slate-900"
                       />
                     </div>
                   </div>
+                </div>
 
-                  {/* Endereço Completo */}
+                {/* Prévia do Link da Loja */}
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-amber-950 shrink-0">Link da loja:</span>
+                  <span className="font-mono font-semibold text-slate-900 truncate">
+                    {typeof window !== 'undefined' && window.location?.host ? `${window.location.host}/` : '/'}
+                    {regStoreName.trim()
+                      ? regStoreName
+                          .toLowerCase()
+                          .trim()
+                          .normalize('NFD')
+                          .replace(/[\u0300-\u036f]/g, '')
+                          .replace(/[^a-z0-9]+/g, '-')
+                          .replace(/^-+|-+$/g, '')
+                      : 'nome-da-sua-loja'}
+                  </span>
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full py-3 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
+                >
+                  <span>Prosseguir</span>
+                  <ArrowRight className="w-4 h-4 stroke-[2.5]" />
+                </button>
+              </form>
+            )}
+
+            {/* ETAPA 2 DE 4: ENDEREÇO + FOTO DE PERFIL */}
+            {wizardStep === 2 && (
+              <form onSubmit={handleNextWizardStep} className="space-y-4 animate-in fade-in duration-150">
+                <div className="space-y-1">
+                  <h3 className="text-sm sm:text-base font-bold text-slate-950 font-display">
+                    Endereço e logomarca da loja
+                  </h3>
+                  <p className="text-xs text-slate-600">
+                    Informe o endereço e envie a foto que aparecerá no topo do seu cardápio.
+                  </p>
+                </div>
+
+                <div className="space-y-3">
                   <div className="space-y-1">
-                    <label className="block text-xs font-bold text-slate-800">
-                      Endereço Completo da Loja *
+                    <label className="block text-xs font-semibold text-slate-800">
+                      3. Endereço Completo da Loja *
                     </label>
                     <div className="relative">
                       <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
@@ -955,151 +937,58 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                       </div>
                       <input
                         type="text"
+                        autoFocus
                         required
                         value={regAddress}
                         onChange={(e) => {
                           setRegAddress(e.target.value);
                           setRegError('');
                         }}
-                        placeholder="Ex: Av. Paulista, 1250 - Centro, São Paulo"
-                        className="w-full pl-10 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold focus:outline-none focus:border-amber-500 focus:bg-white text-slate-900"
+                        placeholder="Rua, número, bairro e cidade"
+                        className="w-full pl-10 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-medium focus:outline-none focus:border-amber-500 focus:bg-white text-slate-900"
                       />
                     </div>
                   </div>
 
-                  {/* Slogan & Instagram (Opcionais) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-bold text-slate-600">
-                        Frase de Destaque (Opcional)
-                      </label>
-                      <div className="relative">
-                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-                          <FileText className="w-3.5 h-3.5" />
-                        </div>
-                        <input
-                          type="text"
-                          value={regTagline}
-                          onChange={(e) => setRegTagline(e.target.value)}
-                          placeholder="Ex: Sabor artesanal"
-                          className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:border-amber-500 focus:bg-white text-slate-900"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-bold text-slate-600">
-                        Instagram (Opcional)
-                      </label>
-                      <div className="relative">
-                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-                          <Instagram className="w-3.5 h-3.5" />
-                        </div>
-                        <input
-                          type="text"
-                          value={regInstagram}
-                          onChange={(e) => setRegInstagram(e.target.value)}
-                          placeholder="@sualoja"
-                          className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:border-amber-500 focus:bg-white text-slate-900"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Visualizador do Link da Loja em Tempo Real */}
-                <div className="p-3 rounded-2xl bg-amber-50/70 border border-amber-200/80 space-y-1">
-                  <div className="flex items-center justify-between text-[11px] font-bold text-amber-900 uppercase">
-                    <span>Prévia do Link da sua Loja:</span>
-                    <span className="text-amber-700 font-semibold">Endereço exclusivo</span>
-                  </div>
-                  <div className="bg-white px-3 py-2 rounded-xl border border-amber-300 text-xs font-mono font-bold text-slate-900 flex items-center gap-0.5 truncate shadow-2xs">
-                    <span className="text-amber-600 font-bold shrink-0">
-                      {typeof window !== 'undefined' && window.location?.host ? `${window.location.host}/` : '/'}
-                    </span>
-                    <span className="truncate text-slate-900">
-                      {regStoreName.trim()
-                        ? regStoreName
-                            .toLowerCase()
-                            .trim()
-                            .normalize('NFD')
-                            .replace(/[\u0300-\u036f]/g, '')
-                            .replace(/[^a-z0-9]+/g, '-')
-                            .replace(/^-+|-+$/g, '')
-                        : 'nome-da-sua-loja'}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={handlePrevWizardStep}
-                    className="py-3 px-4 rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                    <span>Voltar</span>
-                  </button>
-
-                  <button
-                    type="submit"
-                    className="flex-1 py-3 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs uppercase tracking-wide flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer active:scale-98"
-                  >
-                    <span>Continuar para Foto de Perfil</span>
-                    <ArrowRight className="w-4 h-4 stroke-[2.5]" />
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {/* ETAPA 3: FOTO DE PERFIL DA LOJA (OBRIGATÓRIA ANTES DE CRIAR ACESSO) */}
-            {wizardStep === 3 && (
-              <form onSubmit={handleNextWizardStep} className="space-y-4 animate-in fade-in duration-150">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] font-bold uppercase text-amber-700 tracking-wider">
-                      Etapa 3 de 8 • Identidade Visual
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-800 text-[10px] font-black uppercase">
-                      Obrigatório
-                    </span>
-                  </div>
-                  <h3 className="text-base sm:text-lg font-black text-slate-950 font-display">
-                    Envie a Foto de Perfil da sua Loja *
-                  </h3>
-                  <p className="text-xs text-slate-500 leading-relaxed">
-                    A logomarca ou foto de perfil do seu estabelecimento é obrigatória antes de gerar seu acesso e será exibida no topo do seu cardápio.
-                  </p>
-                </div>
-
-                {/* Área de Upload e Preview Circular */}
-                <div className="p-4 sm:p-5 rounded-2xl border-2 border-dashed border-amber-300 bg-amber-50/40 flex flex-col items-center justify-center text-center gap-3">
-                  {regLogoBase64 ? (
-                    <div className="flex flex-col items-center gap-3">
-                      <div className="relative">
-                        <img
-                          src={regLogoBase64}
-                          alt="Foto de perfil da loja"
-                          className="w-24 h-24 rounded-full object-cover border-4 border-amber-400 shadow-lg bg-white"
-                        />
-                        <div className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-md border-2 border-white">
-                          <Check className="w-4 h-4 stroke-[3]" />
+                  <div className="space-y-1">
+                    <label className="block text-xs font-semibold text-slate-800">
+                      4. Foto de Perfil / Logomarca da Loja *
+                    </label>
+                    <div className="p-3.5 rounded-xl border border-dashed border-amber-400 bg-amber-50/50 flex flex-col sm:flex-row items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        {regLogoBase64 ? (
+                          <img
+                            src={regLogoBase64}
+                            alt="Foto de perfil da loja"
+                            className="w-12 h-12 rounded-full object-cover border-2 border-amber-400 bg-white shrink-0"
+                          />
+                        ) : (
+                          <div className="w-12 h-12 rounded-full bg-white border border-amber-300 text-amber-700 flex items-center justify-center shrink-0">
+                            {isUploadingLogo ? (
+                              <Loader2 className="w-5 h-5 animate-spin" />
+                            ) : (
+                              <ImageIcon className="w-5 h-5" />
+                            )}
+                          </div>
+                        )}
+                        <div className="text-left">
+                          <span className="text-xs font-semibold text-slate-900 block">
+                            {regLogoBase64
+                              ? 'Foto carregada com sucesso'
+                              : isUploadingLogo
+                              ? 'Processando imagem...'
+                              : 'Envie a foto da loja (PNG ou JPG)'}
+                          </span>
+                          <span className="text-xs text-slate-500 block">
+                            Exibida no topo do cardápio
+                          </span>
                         </div>
                       </div>
 
-                      <div className="space-y-0.5">
-                        <span className="text-xs font-black text-emerald-800 block">
-                          Foto carregada com sucesso!
-                        </span>
-                        <span className="text-[11px] text-slate-500 block">
-                          {regStoreName || 'Seu estabelecimento'}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <label className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs cursor-pointer flex items-center gap-1.5 shadow-xs transition-colors">
-                          <Camera className="w-3.5 h-3.5" />
-                          <span>Trocar Foto</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <label className="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs cursor-pointer flex items-center gap-1.5">
+                          {regLogoBase64 ? <Camera className="w-3.5 h-3.5" /> : <Upload className="w-3.5 h-3.5" />}
+                          <span>{regLogoBase64 ? 'Trocar' : 'Escolher Foto'}</span>
                           <input
                             type="file"
                             accept="image/*"
@@ -1107,51 +996,158 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                             className="hidden"
                           />
                         </label>
-                        <button
-                          type="button"
-                          onClick={() => setRegLogoBase64('')}
-                          className="px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-red-50 hover:text-red-700 hover:border-red-300 text-slate-600 font-bold text-xs cursor-pointer transition-colors"
-                        >
-                          Remover
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <label className="w-full py-4 flex flex-col items-center justify-center gap-2.5 cursor-pointer group">
-                      <div className="w-16 h-16 rounded-full bg-amber-400/20 group-hover:bg-amber-400/35 text-amber-800 flex items-center justify-center border-2 border-amber-400/60 transition-all">
-                        {isUploadingLogo ? (
-                          <Loader2 className="w-7 h-7 animate-spin text-amber-700" />
-                        ) : (
-                          <ImageIcon className="w-7 h-7 text-amber-800" />
+                        {regLogoBase64 && (
+                          <button
+                            type="button"
+                            onClick={() => setRegLogoBase64('')}
+                            className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-600 hover:text-red-700 font-semibold text-xs cursor-pointer"
+                          >
+                            Remover
+                          </button>
                         )}
                       </div>
-                      <div className="space-y-0.5">
-                        <span className="text-xs sm:text-sm font-black text-slate-900 block">
-                          {isUploadingLogo ? 'Processando imagem...' : 'Toque aqui para escolher a Foto de Perfil'}
-                        </span>
-                        <span className="text-[11px] text-slate-500 block">
-                          Formatos aceitos: PNG, JPG ou WebP
-                        </span>
+                    </div>
+                  </div>
+
+                  <details className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                    <summary className="text-xs font-semibold text-slate-700 cursor-pointer">
+                      Opcionais (frase de destaque e Instagram)
+                    </summary>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2.5">
+                      <div className="relative">
+                        <FileText className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={regTagline}
+                          onChange={(e) => setRegTagline(e.target.value)}
+                          placeholder="Frase de destaque"
+                          className="w-full pl-8 pr-2.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:outline-none focus:border-amber-500"
+                        />
                       </div>
-                      <span className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-950 text-amber-400 text-xs font-black uppercase tracking-wide shadow-sm group-hover:bg-slate-900 transition-colors">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>Selecionar Imagem</span>
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handleProfilePhotoChange}
-                        className="hidden"
-                      />
+                      <div className="relative">
+                        <Instagram className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={regInstagram}
+                          onChange={(e) => setRegInstagram(e.target.value)}
+                          placeholder="@sualoja"
+                          className="w-full pl-8 pr-2.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                    </div>
+                  </details>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={handlePrevWizardStep}
+                    className="py-3 px-4 rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold text-sm flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    <span>Voltar</span>
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={isUploadingLogo}
+                    className="flex-1 py-3 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer disabled:opacity-50"
+                  >
+                    <span>Prosseguir</span>
+                    <ArrowRight className="w-4 h-4 stroke-[2.5]" />
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* ETAPA 3 DE 4: WHATSAPP + E-MAIL */}
+            {wizardStep === 3 && (
+              <form onSubmit={handleNextWizardStep} className="space-y-4 animate-in fade-in duration-150">
+                <div className="space-y-1">
+                  <h3 className="text-sm sm:text-base font-bold text-slate-950 font-display">
+                    Contato da loja
+                  </h3>
+                  <p className="text-xs text-slate-600">
+                    Informe o WhatsApp para receber pedidos e seu e-mail oficial para recuperação.
+                  </p>
+                </div>
+
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <label className="block text-xs font-semibold text-slate-800">
+                      5. WhatsApp com DDD *
                     </label>
-                  )}
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                        <Phone className="w-4 h-4" />
+                      </div>
+                      <input
+                        type="tel"
+                        name="cardapp-store-whatsapp"
+                        autoComplete="off"
+                        inputMode="tel"
+                        maxLength={15}
+                        autoFocus
+                        required
+                        value={regPhone}
+                        onChange={(e) => {
+                          setRegPhone(formatBrazilPhoneInput(e.target.value));
+                          setRegError('');
+                        }}
+                        placeholder="(00) 00000-0000"
+                        className="w-full pl-10 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-medium focus:outline-none focus:border-amber-500 focus:bg-white text-slate-900"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-xs font-semibold text-slate-800">
+                      6. E-mail Oficial do Responsável *
+                    </label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                        <Mail className="w-4 h-4" />
+                      </div>
+                      <input
+                        type="email"
+                        name="cardapp-owner-email"
+                        autoComplete="off"
+                        required
+                        value={regEmail}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          setRegEmail(nextVal);
+                          setRegError('');
+                          const norm = nextVal.trim().toLowerCase();
+                          const check = emailVerificationService.validateEmail(norm);
+                          setEmailSuggestion(check.suggestion || null);
+                        }}
+                        placeholder="seunome@gmail.com"
+                        className="w-full pl-10 pr-3 py-2.5 border border-slate-300 bg-slate-50 focus:border-amber-500 focus:bg-white rounded-xl text-sm font-medium focus:outline-none text-slate-900"
+                      />
+                    </div>
+                    {emailSuggestion && emailSuggestion !== regEmail.trim().toLowerCase() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRegEmail(emailSuggestion);
+                          setEmailSuggestion(null);
+                          setRegError('');
+                        }}
+                        className="w-full text-left p-2 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-semibold flex items-center justify-between hover:bg-amber-100 cursor-pointer"
+                      >
+                        <span>Você quis dizer <strong className="underline">{emailSuggestion}</strong>?</span>
+                        <span className="px-2 py-0.5 rounded bg-amber-400 text-slate-950 text-xs font-bold">Corrigir</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex gap-2">
                   <button
                     type="button"
                     onClick={handlePrevWizardStep}
-                    className="py-3 px-4 rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="py-3 px-4 rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold text-sm flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <ArrowLeft className="w-4 h-4" />
                     <span>Voltar</span>
@@ -1159,197 +1155,39 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
                   <button
                     type="submit"
-                    disabled={!regLogoBase64 || isUploadingLogo}
-                    className="flex-1 py-3 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs uppercase tracking-wide flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer active:scale-98 disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="flex-1 py-3 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
                   >
-                    <span>Continuar para WhatsApp</span>
+                    <span>Prosseguir</span>
                     <ArrowRight className="w-4 h-4 stroke-[2.5]" />
                   </button>
                 </div>
               </form>
             )}
 
-            {/* ETAPA 4: WHATSAPP */}
+            {/* ETAPA 4 DE 4: USUÁRIO (8 CARACTERES) + SENHA (8 CARACTERES) */}
             {wizardStep === 4 && (
-              <form onSubmit={handleNextWizardStep} className="space-y-4 animate-in fade-in duration-150">
+              <form onSubmit={handleFinishRegistration} className="space-y-4 animate-in fade-in duration-150">
                 <div className="space-y-1">
-                  <span className="text-[10px] font-bold uppercase text-amber-700 tracking-wider block">
-                    Etapa 4 de 8 • Contato Oficial
-                  </span>
-                  <h3 className="text-base sm:text-lg font-black text-slate-950 font-display">
-                    Qual o número de WhatsApp da loja?
+                  <h3 className="text-sm sm:text-base font-bold text-slate-950 font-display">
+                    Crie seu Usuário e Senha (8 caracteres)
                   </h3>
-                  <p className="text-xs text-slate-500">
-                    Onde você receberá os pedidos dos clientes e usará na confirmação de segurança.
+                  <p className="text-xs text-slate-600">
+                    Ambos precisam ter exatamente <strong>8 caracteres</strong>, com letra maiúscula, minúscula, número e caractere especial.
                   </p>
                 </div>
 
-                <div className="space-y-1.5 pt-1">
-                  <label className="block text-xs font-bold text-slate-800">
-                    Seu WhatsApp com DDD *
-                  </label>
-                  <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                      <Phone className="w-4 h-4" />
-                    </div>
-                    <input
-                      type="tel"
-                      name="cardapp-store-whatsapp"
-                      autoComplete="off"
-                      inputMode="tel"
-                      maxLength={15}
-                      autoFocus
-                      required
-                      value={regPhone}
-                      onChange={(e) => {
-                        setRegPhone(formatBrazilPhoneInput(e.target.value));
-                        setRegError('');
-                      }}
-                      placeholder="(00) 00000-0000"
-                      className="w-full pl-10 pr-3 py-3 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold focus:outline-none focus:border-amber-500 focus:bg-white text-slate-900"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={handlePrevWizardStep}
-                    className="py-3 px-4 rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                    <span>Voltar</span>
-                  </button>
-
-                  <button
-                    type="submit"
-                    className="flex-1 py-3 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs uppercase tracking-wide flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer active:scale-98"
-                  >
-                    <span>Continuar para E-mail</span>
-                    <ArrowRight className="w-4 h-4 stroke-[2.5]" />
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {/* ETAPA 5: E-MAIL OBRIGATÓRIO */}
-            {wizardStep === 5 && (
-              <form onSubmit={handleNextWizardStep} className="space-y-4 animate-in fade-in duration-150">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[10px] font-bold uppercase text-amber-700 tracking-wider">
-                      Etapa 5 de 8
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-800 text-[10px] font-black uppercase">
-                      Obrigatório
-                    </span>
-                  </div>
-                  <h3 className="text-base sm:text-lg font-black text-slate-950 font-display">
-                    Informe seu e-mail oficial *
-                  </h3>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    Utilizado para identificar sua loja e garantir a recuperação segura da sua conta sempre que precisar.
-                  </p>
-                </div>
-
-                <div className="space-y-2 pt-1">
-                  <label className="block text-xs font-bold text-slate-800">
-                    E-mail Oficial do Responsável *
-                  </label>
-
-                  <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                      <Mail className="w-4 h-4" />
-                    </div>
-                    <input
-                      type="email"
-                      name="cardapp-owner-email"
-                      autoComplete="off"
-                      autoFocus
-                      required
-                      value={regEmail}
-                      onChange={(e) => {
-                        const nextVal = e.target.value;
-                        setRegEmail(nextVal);
-                        setRegError('');
-                        const norm = nextVal.trim().toLowerCase();
-                        const check = emailVerificationService.validateEmail(norm);
-                        setEmailSuggestion(check.suggestion || null);
-                      }}
-                      placeholder="seunome@gmail.com"
-                      className="w-full pl-10 pr-3 py-3 border border-slate-300 bg-slate-50 focus:border-amber-500 focus:bg-white rounded-xl text-sm font-semibold focus:outline-none text-slate-900 transition-colors"
-                    />
-                  </div>
-
-                  {/* Sugestão automática de correção de digitação (ex: gmai.com -> gmail.com) */}
-                  {emailSuggestion && emailSuggestion !== regEmail.trim().toLowerCase() && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRegEmail(emailSuggestion);
-                        setEmailSuggestion(null);
-                        setRegError('');
-                      }}
-                      className="w-full text-left p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold flex items-center justify-between hover:bg-amber-100 transition-colors cursor-pointer"
-                    >
-                      <span>Você quis dizer <strong className="underline">{emailSuggestion}</strong>?</span>
-                      <span className="px-2 py-0.5 rounded-md bg-amber-400 text-slate-950 text-[10px] font-black uppercase">Corrigir</span>
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={handlePrevWizardStep}
-                    className="py-3 px-4 rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                    <span>Voltar</span>
-                  </button>
-
-                  <button
-                    type="submit"
-                    disabled={!regEmail.trim()}
-                    className="flex-1 py-3 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs uppercase tracking-wide flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer active:scale-98 disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <span>Continuar para Usuário</span>
-                    <ArrowRight className="w-4 h-4 stroke-[2.5]" />
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {/* ETAPA 6: USUÁRIO COM OBRIGAÇÕES (MÁXIMO 8 CARACTERES + MAIÚSCULA, MINÚSCULA, NÚMERO, ESPECIAL) */}
-            {wizardStep === 6 && (
-              <form onSubmit={handleNextWizardStep} className="space-y-4 animate-in fade-in duration-150">
-                <div className="space-y-1">
-                  <span className="text-[10px] font-bold uppercase text-amber-700 tracking-wider block">
-                    Etapa 6 de 8 • Credencial de Acesso
-                  </span>
-                  <h3 className="text-base sm:text-lg font-black text-slate-950 font-display">
-                    Crie seu Nome de Usuário (Login)
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Limite máximo de <strong>até 8 caracteres</strong> (4 a 8), com maiúsculas, minúsculas, número e caractere especial. <strong>Sem acentos ou cedilhas.</strong>
-                  </p>
-                </div>
-
-                <div className="space-y-2 pt-1">
+                {/* Usuário */}
+                <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <label className="block text-xs font-black text-slate-800 uppercase tracking-wide">
-                      Nome de Usuário (até 8 caract.) *
+                    <label className="block text-xs font-semibold text-slate-800">
+                      7. Nome de Usuário (8 caracteres) *
                     </label>
                     <span
-                      className={`text-[10px] font-bold ${
-                        regUsername.length > 8
-                          ? 'text-red-600'
-                          : usernameSecurity.isValid
-                          ? 'text-emerald-700'
-                          : 'text-amber-700'
+                      className={`text-xs font-bold tabular-nums ${
+                        usernameSecurity.isValid ? 'text-emerald-700' : 'text-amber-800'
                       }`}
                     >
-                      {usernameSecurity.isValid ? `Usuário Válido (${regUsername.length}/8) ✓` : `${regUsername.length}/8 caracteres`}
+                      {regUsername.length}/8
                     </span>
                   </div>
 
@@ -1361,6 +1199,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                       type="text"
                       autoFocus
                       required
+                      minLength={8}
                       maxLength={8}
                       value={regUsername}
                       onChange={(e) => {
@@ -1368,175 +1207,42 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                         setRegError('');
                       }}
                       placeholder="Ex: Ana_12#@"
-                      className={`w-full pl-10 pr-3 py-3 bg-slate-50 border rounded-xl text-sm font-mono font-bold focus:outline-none transition-colors ${
+                      className={`w-full pl-10 pr-3 py-2.5 bg-slate-50 border rounded-xl text-sm font-mono font-semibold focus:outline-none ${
                         usernameHasAccents
-                          ? 'border-red-500 bg-red-50 text-red-900 ring-2 ring-red-200'
+                          ? 'border-red-500 bg-red-50 text-red-900'
                           : usernameSecurity.isValid
                           ? 'border-emerald-500 bg-emerald-50/30 text-slate-900'
                           : 'border-slate-300 focus:border-amber-500 text-slate-900'
                       }`}
                     />
                   </div>
-
-                  {/* Alerta de Acentos no Usuário */}
                   {usernameHasAccents && (
-                    <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-center gap-2 animate-in fade-in">
-                      <ShieldAlert className="w-4 h-4 shrink-0" />
-                      <span>Não é permitido adicionar acentos nem cedilhas (ã, é, ç...) no usuário.</span>
-                    </div>
+                    <p className="text-xs font-semibold text-red-700">
+                      Não é permitido usar acentos ou cedilhas no usuário.
+                    </p>
                   )}
-
-                  {/* Atalhos rápidos para inserir Caracteres Especiais com 1 toque */}
-                  <div className="space-y-1 pt-0.5">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
-                      Toque para inserir um caractere especial (máx. 8):
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {['@', '#', '$', '%', '&', '*', '!', '_', '-'].map((char) => (
-                        <button
-                          key={char}
-                          type="button"
-                          disabled={regUsername.length >= 8}
-                          onClick={() => {
-                            setRegUsername((prev) => (prev.length < 8 ? prev + char : prev));
-                            setRegError('');
-                          }}
-                          className="px-2.5 py-1 bg-slate-100 hover:bg-amber-100 border border-slate-300 hover:border-amber-400 rounded-lg text-xs font-mono font-black text-slate-800 hover:text-amber-950 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                        >
-                          {char}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Checklist de Acompanhamento do Usuário em Tempo Real */}
-                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-2">
-                    <span className="text-[11px] uppercase font-bold text-slate-600 block">
-                      Obrigações do Nome de Usuário (Máximo 8 Caracteres):
-                    </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                      <div className={`flex items-center gap-2 transition-colors ${usernameSecurity.hasMinLength && usernameSecurity.hasMaxLength ? 'text-emerald-700 font-bold' : regUsername.length > 8 ? 'text-red-600 font-bold' : 'text-slate-500'}`}>
-                        {usernameSecurity.hasMinLength && usernameSecurity.hasMaxLength ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
-                        ) : regUsername.length > 8 ? (
-                          <X className="w-3.5 h-3.5 text-red-600 stroke-[3]" />
-                        ) : (
-                          <div className="w-3 h-3 rounded-full border border-slate-300" />
-                        )}
-                        <span>Até 8 caracteres ({regUsername.length}/8)</span>
-                      </div>
-
-                      <div className={`flex items-center gap-2 transition-colors ${usernameSecurity.hasUppercase ? 'text-emerald-700 font-bold' : 'text-slate-500'}`}>
-                        {usernameSecurity.hasUppercase ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
-                        ) : (
-                          <div className="w-3 h-3 rounded-full border border-slate-300" />
-                        )}
-                        <span>Letra maiúscula (A-Z)</span>
-                      </div>
-
-                      <div className={`flex items-center gap-2 transition-colors ${usernameSecurity.hasLowercase ? 'text-emerald-700 font-bold' : 'text-slate-500'}`}>
-                        {usernameSecurity.hasLowercase ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
-                        ) : (
-                          <div className="w-3 h-3 rounded-full border border-slate-300" />
-                        )}
-                        <span>Letra minúscula (a-z)</span>
-                      </div>
-
-                      <div className={`flex items-center gap-2 transition-colors ${usernameSecurity.hasNumber ? 'text-emerald-700 font-bold' : 'text-slate-500'}`}>
-                        {usernameSecurity.hasNumber ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
-                        ) : (
-                          <div className="w-3 h-3 rounded-full border border-slate-300" />
-                        )}
-                        <span>Número (0-9)</span>
-                      </div>
-
-                      <div className={`flex items-center gap-2 transition-colors ${usernameSecurity.hasSpecialChar ? 'text-emerald-700 font-bold' : 'text-slate-500'}`}>
-                        {usernameSecurity.hasSpecialChar ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
-                        ) : (
-                          <div className="w-3 h-3 rounded-full border border-slate-300" />
-                        )}
-                        <span>Caractere especial (@, #, $, etc)</span>
-                      </div>
-
-                      <div className={`flex items-center gap-2 transition-colors ${usernameSecurity.hasNoAccents ? 'text-emerald-700 font-bold' : 'text-red-600 font-bold'}`}>
-                        {usernameSecurity.hasNoAccents ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
-                        ) : (
-                          <X className="w-3.5 h-3.5 text-red-600 stroke-[3]" />
-                        )}
-                        <span>Sem acentos ou cedilhas</span>
-                      </div>
-
-                      <div className={`flex items-center gap-2 transition-colors ${usernameSecurity.hasNoSpaces ? 'text-emerald-700 font-bold' : 'text-slate-500'}`}>
-                        {usernameSecurity.hasNoSpaces ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
-                        ) : (
-                          <div className="w-3 h-3 rounded-full border border-slate-300" />
-                        )}
-                        <span>Sem espaços</span>
-                      </div>
-                    </div>
-                  </div>
+                  <CredentialSecurityChecklist
+                    value={regUsername}
+                    fieldType="username"
+                    onQuickInsertChar={(char) => {
+                      setRegUsername((prev) => (prev.length < 8 ? prev + char : prev));
+                      setRegError('');
+                    }}
+                  />
                 </div>
 
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={handlePrevWizardStep}
-                    className="py-3 px-4 rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                    <span>Voltar</span>
-                  </button>
-
-                  <button
-                    type="submit"
-                    disabled={!usernameSecurity.isValid}
-                    className="flex-1 py-3 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs uppercase tracking-wide flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer active:scale-98 disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <span>Continuar para Criar Senha</span>
-                    <ArrowRight className="w-4 h-4 stroke-[2.5]" />
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {/* ETAPA 7: SENHA COM OBRIGAÇÕES (MÁXIMO 8 CARACTERES + MAIÚSCULA, MINÚSCULA, NÚMERO, ESPECIAL) */}
-            {wizardStep === 7 && (
-              <form onSubmit={handleNextWizardStep} className="space-y-4 animate-in fade-in duration-150">
-                <div className="space-y-1">
-                  <span className="text-[10px] font-bold uppercase text-amber-700 tracking-wider block">
-                    Etapa 7 de 8 • Segurança da Conta
-                  </span>
-                  <h3 className="text-base sm:text-lg font-black text-slate-950 font-display">
-                    Crie sua Senha de Acesso
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Mesmas exigências: limite máximo de <strong>até 8 caracteres</strong> (4 a 8), maiúscula, minúscula, número e especial. <strong>Sem acentos ou espaços.</strong>
-                  </p>
-                </div>
-
-                <div className="space-y-2 pt-1">
+                {/* Senha */}
+                <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <label className="block text-xs font-black text-slate-800 uppercase tracking-wide">
-                      Senha de Acesso (até 8 caract.) *
+                    <label className="block text-xs font-semibold text-slate-800">
+                      8. Senha de Acesso (8 caracteres) *
                     </label>
                     <span
-                      className={`text-[10px] font-bold ${
-                        regPassword.length > 8
-                          ? 'text-red-600'
-                          : passwordSecurity.isValid
-                          ? 'text-emerald-700'
-                          : 'text-amber-700'
+                      className={`text-xs font-bold tabular-nums ${
+                        passwordSecurity.isValid ? 'text-emerald-700' : 'text-amber-800'
                       }`}
                     >
-                      {regPassword
-                        ? `Força: ${passwordSecurity.strengthLabel} (${regPassword.length}/8)`
-                        : `${regPassword.length}/8 caracteres`}
+                      {regPassword.length}/8
                     </span>
                   </div>
 
@@ -1546,8 +1252,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     </div>
                     <input
                       type={showRegPassword ? 'text' : 'password'}
-                      autoFocus
                       required
+                      minLength={8}
                       maxLength={8}
                       value={regPassword}
                       onChange={(e) => {
@@ -1555,9 +1261,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                         setRegError('');
                       }}
                       placeholder="Ex: Cd2026@#"
-                      className={`w-full pl-10 pr-10 py-3 bg-slate-50 border rounded-xl text-sm font-mono font-bold focus:outline-none transition-colors ${
+                      className={`w-full pl-10 pr-10 py-2.5 bg-slate-50 border rounded-xl text-sm font-mono font-semibold focus:outline-none ${
                         passwordHasAccents
-                          ? 'border-red-500 bg-red-50 text-red-900 ring-2 ring-red-200'
+                          ? 'border-red-500 bg-red-50 text-red-900'
                           : passwordSecurity.isValid
                           ? 'border-emerald-500 bg-emerald-50/30 text-slate-900'
                           : 'border-slate-300 focus:border-amber-500 text-slate-900'
@@ -1572,133 +1278,26 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                       {showRegPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
-
-                  {/* Alerta de Acentos na Senha */}
                   {passwordHasAccents && (
-                    <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-center gap-2 animate-in fade-in">
-                      <ShieldAlert className="w-4 h-4 shrink-0" />
-                      <span>Não é permitido adicionar acentos nem cedilhas (ã, é, ç...) na senha.</span>
-                    </div>
+                    <p className="text-xs font-semibold text-red-700">
+                      Não é permitido usar acentos ou cedilhas na senha.
+                    </p>
                   )}
-
-                  {/* Atalhos rápidos para inserir Caracteres Especiais na Senha */}
-                  <div className="space-y-1 pt-0.5">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
-                      Toque para inserir um caractere especial na senha (máx. 8):
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {['@', '#', '$', '%', '&', '*', '!', '_', '-'].map((char) => (
-                        <button
-                          key={char}
-                          type="button"
-                          disabled={regPassword.length >= 8}
-                          onClick={() => {
-                            setRegPassword((prev) => (prev.length < 8 ? prev + char : prev));
-                            setRegError('');
-                          }}
-                          className="px-2.5 py-1 bg-slate-100 hover:bg-amber-100 border border-slate-300 hover:border-amber-400 rounded-lg text-xs font-mono font-black text-slate-800 hover:text-amber-950 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                        >
-                          {char}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Barra de Progresso de Força da Senha */}
-                  {regPassword && (
-                    <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
-                      <div
-                        className={`h-full transition-all duration-300 ${
-                          passwordSecurity.score <= 40
-                            ? 'bg-red-500'
-                            : passwordSecurity.score <= 60
-                            ? 'bg-amber-500'
-                            : 'bg-emerald-500'
-                        }`}
-                        style={{ width: `${passwordSecurity.score}%` }}
-                      />
-                    </div>
-                  )}
-
-                  {/* Checklist de Acompanhamento da Senha em Tempo Real */}
-                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-2">
-                    <span className="text-[11px] uppercase font-bold text-slate-600 block">
-                      Obrigações da Senha (Máximo 8 Caracteres):
-                    </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                      <div className={`flex items-center gap-2 transition-colors ${passwordSecurity.hasMinLength && passwordSecurity.hasMaxLength ? 'text-emerald-700 font-bold' : regPassword.length > 8 ? 'text-red-600 font-bold' : 'text-slate-500'}`}>
-                        {passwordSecurity.hasMinLength && passwordSecurity.hasMaxLength ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
-                        ) : regPassword.length > 8 ? (
-                          <X className="w-3.5 h-3.5 text-red-600 stroke-[3]" />
-                        ) : (
-                          <div className="w-3 h-3 rounded-full border border-slate-300" />
-                        )}
-                        <span>Até 8 caracteres ({regPassword.length}/8)</span>
-                      </div>
-
-                      <div className={`flex items-center gap-2 transition-colors ${passwordSecurity.hasUppercase ? 'text-emerald-700 font-bold' : 'text-slate-500'}`}>
-                        {passwordSecurity.hasUppercase ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
-                        ) : (
-                          <div className="w-3 h-3 rounded-full border border-slate-300" />
-                        )}
-                        <span>Letra maiúscula (A-Z)</span>
-                      </div>
-
-                      <div className={`flex items-center gap-2 transition-colors ${passwordSecurity.hasLowercase ? 'text-emerald-700 font-bold' : 'text-slate-500'}`}>
-                        {passwordSecurity.hasLowercase ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
-                        ) : (
-                          <div className="w-3 h-3 rounded-full border border-slate-300" />
-                        )}
-                        <span>Letra minúscula (a-z)</span>
-                      </div>
-
-                      <div className={`flex items-center gap-2 transition-colors ${passwordSecurity.hasNumber ? 'text-emerald-700 font-bold' : 'text-slate-500'}`}>
-                        {passwordSecurity.hasNumber ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
-                        ) : (
-                          <div className="w-3 h-3 rounded-full border border-slate-300" />
-                        )}
-                        <span>Número (0-9)</span>
-                      </div>
-
-                      <div className={`flex items-center gap-2 transition-colors ${passwordSecurity.hasSpecialChar ? 'text-emerald-700 font-bold' : 'text-slate-500'}`}>
-                        {passwordSecurity.hasSpecialChar ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
-                        ) : (
-                          <div className="w-3 h-3 rounded-full border border-slate-300" />
-                        )}
-                        <span>Caractere especial (@, #, $, etc)</span>
-                      </div>
-
-                      <div className={`flex items-center gap-2 transition-colors ${passwordSecurity.hasNoAccents ? 'text-emerald-700 font-bold' : 'text-red-600 font-bold'}`}>
-                        {passwordSecurity.hasNoAccents ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
-                        ) : (
-                          <X className="w-3.5 h-3.5 text-red-600 stroke-[3]" />
-                        )}
-                        <span>Sem acentos ou cedilhas</span>
-                      </div>
-
-                      <div className={`flex items-center gap-2 transition-colors ${passwordSecurity.hasNoSpaces ? 'text-emerald-700 font-bold' : 'text-slate-500'}`}>
-                        {passwordSecurity.hasNoSpaces ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
-                        ) : (
-                          <div className="w-3 h-3 rounded-full border border-slate-300" />
-                        )}
-                        <span>Sem espaços</span>
-                      </div>
-                    </div>
-                  </div>
+                  <CredentialSecurityChecklist
+                    value={regPassword}
+                    fieldType="password"
+                    onQuickInsertChar={(char) => {
+                      setRegPassword((prev) => (prev.length < 8 ? prev + char : prev));
+                      setRegError('');
+                    }}
+                  />
                 </div>
 
-                <div className="flex gap-2">
+                <div className="flex gap-2 pt-1">
                   <button
                     type="button"
                     onClick={handlePrevWizardStep}
-                    className="py-3 px-4 rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="py-3 px-4 rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold text-sm flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <ArrowLeft className="w-4 h-4" />
                     <span>Voltar</span>
@@ -1706,92 +1305,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
                   <button
                     type="submit"
-                    disabled={!passwordSecurity.isValid}
-                    className="flex-1 py-3 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs uppercase tracking-wide flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer active:scale-98 disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="flex-1 py-3 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
                   >
-                    <span>Revisar e Ativar</span>
-                    <ArrowRight className="w-4 h-4 stroke-[2.5]" />
+                    <CheckCircle2 className="w-4 h-4 stroke-[2.5]" />
+                    <span>Prosseguir e Criar Loja</span>
                   </button>
                 </div>
               </form>
-            )}
-
-            {/* ETAPA 8: REVISÃO FINAL & ATIVAÇÃO */}
-            {wizardStep === 8 && (
-              <div className="space-y-4 animate-in fade-in duration-150">
-                <div className="space-y-1 text-center">
-                  {regLogoBase64 ? (
-                    <img
-                      src={regLogoBase64}
-                      alt={regStoreName}
-                      className="w-16 h-16 rounded-full object-cover border-3 border-amber-400 shadow-md mx-auto mb-2 bg-white"
-                    />
-                  ) : (
-                    <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto mb-2">
-                      <CheckCircle2 className="w-6 h-6" />
-                    </div>
-                  )}
-                  <span className="text-[10px] font-bold uppercase text-emerald-700 tracking-wider block">
-                    Etapa 8 Final
-                  </span>
-                  <h3 className="text-base sm:text-lg font-black text-slate-950 font-display">
-                    Tudo pronto! 5 Dias Grátis Liberados
-                  </h3>
-                  <p className="text-xs text-slate-600 max-w-sm mx-auto">
-                    Sua loja já possui foto de perfil, dados configurados e <strong>5 dias grátis</strong> de liberação imediata para você testar e realizar o pagamento de renovação.
-                  </p>
-                </div>
-
-                {/* Resumo Limpo das Informações */}
-                <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 text-xs text-slate-800 space-y-2">
-                  <span className="font-extrabold uppercase text-amber-900 text-[11px] block">
-                    Resumo da Loja & Acesso:
-                  </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div>
-                      <span className="text-slate-500 text-[10px] block">Loja:</span>
-                      <strong className="text-slate-900">{regStoreName}</strong>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 text-[10px] block">Responsável (CEO):</span>
-                      <strong className="text-slate-900">{regName}</strong>
-                    </div>
-                    <div className="sm:col-span-2">
-                      <span className="text-slate-500 text-[10px] block">Endereço:</span>
-                      <strong className="text-slate-900">{regAddress}</strong>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 text-[10px] block">E-mail Oficial:</span>
-                      <strong className="text-slate-900">{regEmail}</strong>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 text-[10px] block">Usuário Criado:</span>
-                      <strong className="text-slate-900 font-mono">{regUsername}</strong>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Botões de Ação */}
-                <div className="space-y-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => handleFinishRegistration()}
-                    className="w-full py-4 px-4 rounded-2xl bg-emerald-500 hover:bg-emerald-600 active:scale-98 text-white font-black text-sm uppercase tracking-wide flex items-center justify-center gap-2.5 transition-all shadow-lg hover:shadow-emerald-200 cursor-pointer"
-                  >
-                    <CheckCircle2 className="w-5 h-5 text-white" />
-                    <span>Criar Acesso e Entrar (5 Dias Grátis)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handlePrevWizardStep}
-                    className="w-full py-2.5 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>Voltar e revisar informações</span>
-                  </button>
-                </div>
-              </div>
             )}
           </div>
         )}
@@ -2097,8 +1617,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 {/* CAMPO 1: NOVA SENHA */}
                 <div className="space-y-2 pt-1">
                   <div className="flex items-center justify-between">
-                    <label className="block text-xs font-black text-slate-800 uppercase tracking-wide">
-                      • NOVA SENHA (ATÉ 8 CARACT.) *
+                    <label className="block text-xs font-bold text-slate-800 uppercase tracking-wide">
+                      • NOVA SENHA (8 CARACTERES) *
                     </label>
                     {recoverNewPassword && (
                       <span className={`text-[10px] font-bold ${recoverPasswordSecurity.isValid ? 'text-emerald-700' : recoverNewPassword.length > 8 ? 'text-red-600' : 'text-amber-700'}`}>
@@ -2115,13 +1635,14 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                       type={showRecoverNewPassword ? 'text' : 'password'}
                       autoFocus
                       required
+                      minLength={8}
                       maxLength={8}
                       value={recoverNewPassword}
                       onChange={(e) => {
                         setRecoverNewPassword(e.target.value.slice(0, 8));
                         setRecoverError('');
                       }}
-                      placeholder="Máximo 8 caracteres"
+                      placeholder="Exatamente 8 caracteres"
                       className={`w-full pl-10 pr-10 py-3 bg-slate-50 border rounded-xl text-sm font-mono font-bold focus:outline-none transition-colors ${
                         recoverPasswordHasAccents
                           ? 'border-red-500 bg-red-50 text-red-900 ring-2 ring-red-200'
@@ -2357,24 +1878,26 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         {/* Glow ambient background */}
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 sm:w-[500px] h-96 sm:h-[500px] bg-amber-300/20 blur-3xl rounded-full pointer-events-none -z-10" />
 
-        {/* Brand Header */}
-        <div className="text-center mb-6">
-          <div className="w-12 h-12 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center font-extrabold shadow-md mx-auto mb-2.5">
-            <ForkKnifeIcon className="w-6 h-6 stroke-[2.3]" />
+        {/* Brand Header Centralized */}
+        <div className="text-center mb-6 flex flex-col items-center">
+          <div className="inline-flex items-center gap-2 bg-slate-950 px-4 py-1.5 rounded-xl border-2 border-amber-400 shadow-xs mb-2">
+            <div className="w-6 h-6 rounded-md bg-amber-400 text-slate-950 flex items-center justify-center shrink-0">
+              <ForkKnifeIcon className="w-3.5 h-3.5 stroke-[2.2]" />
+            </div>
+            <span className="font-display font-bold text-lg tracking-tight leading-none">
+              <span className="text-white">Card</span>
+              <span className="text-amber-400">app</span>
+            </span>
           </div>
-          <h1 className="text-sm sm:text-base font-black text-slate-950 font-display tracking-tight">
-            CARDAPP DIGITAL
-          </h1>
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-black uppercase tracking-wider mt-1">
-            <ShieldCheck className="w-3 h-3 text-amber-700" />
-            <span>Portal do Lojista & Cadastro</span>
-          </div>
+          <p className="text-xs font-bold text-slate-700">
+            Portal do Lojista e Cadastro Oficial
+          </p>
         </div>
 
         {formContent}
 
-        <p className="mt-6 text-[10px] font-bold text-slate-400 uppercase tracking-wider text-center font-display">
-          CARDAPP DIGITAL • SF TECNOLOGIA • Todos os direitos reservados
+        <p className="mt-6 text-xs font-bold text-slate-500 text-center font-display">
+          Cardapp · SF Tecnologia · Todos os direitos reservados
         </p>
       </div>
     );

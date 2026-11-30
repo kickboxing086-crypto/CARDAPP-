@@ -80,7 +80,7 @@ export interface CeoDeliveryDraft {
 export interface LoginModalDraft {
   activeMode: 'login' | 'register' | 'recover';
   loginUsername: string;
-  wizardStep: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+  wizardStep: 1 | 2 | 3 | 4;
   regName: string;
   regStoreName: string;
   regAddress: string;

@@ -1,62 +1,117 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  TrendingUp,
-  QrCode,
-  Printer,
-  Smartphone,
-  ShieldCheck,
   ArrowRight,
-  MessageCircle,
-  Store,
-  ChevronDown,
-  ChevronUp,
-  Share2,
+  ArrowLeft,
   Check,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  AlertCircle,
   Lock,
+  Mail,
   MapPin,
-  Utensils,
-  Receipt,
-  Info,
-  Sparkles,
-  Crown,
+  MessageCircle,
+  Phone,
+  ShieldAlert,
+  ShieldCheck,
+  Store,
+  Upload,
+  User,
+  KeyRound,
+  Camera,
+  Loader2,
+  Instagram,
+  FileText,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { ForkKnifeIcon } from './ForkKnifeIcon';
+import { CredentialSecurityChecklist } from './CredentialSecurityChecklist';
 import { formatCurrency } from '../utils/formatters';
 import { accountService } from '../services/accountService';
-import { SubscriptionPlan } from '../types';
-import { toWhatsAppE164 } from '../utils/phoneUtils';
-
-import heroLuxuryImg from '../assets/images/hero_luxury_restaurant_1795815749678.jpg';
-import mobileOrderingImg from '../assets/images/showcase_mobile_ordering_1795815749949.jpg';
-import kitchenPrinterImg from '../assets/images/showcase_kitchen_printer_1795815750783.jpg';
-import tableQrImg from '../assets/images/showcase_table_qrcode_1795815751043.jpg';
+import { emailVerificationService } from '../services/emailVerificationService';
+import { SubscriptionPlan, UserAccount, LandingExplanationConfig } from '../types';
+import { formatBrazilPhoneInput, isValidBrazilPhone, toWhatsAppE164 } from '../utils/phoneUtils';
+import {
+  validateUsernameSecurity,
+  validatePasswordSecurity,
+  hasAccentsOrDiacritics,
+} from '../utils/security';
 
 interface LandingPageProps {
   onOpenLogin?: () => void;
   onOpenRegister?: () => void;
   onOpenDemoMenu: () => void;
   onOpenCeoPanelDirectly?: () => void;
+  onLoginSuccess?: (user: UserAccount) => void;
+}
+
+function compressProfileImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith('image/')) {
+      reject(new Error('Selecione uma imagem válida (PNG, JPG ou WebP).'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Não foi possível ler a imagem selecionada.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Arquivo de imagem inválido ou corrompido.'));
+      img.onload = () => {
+        const maxSize = 400;
+        let width = img.width;
+        let height = img.height;
+        if (width > height) {
+          if (width > maxSize) {
+            height = Math.round((height * maxSize) / width);
+            width = maxSize;
+          }
+        } else {
+          if (height > maxSize) {
+            width = Math.round((width * maxSize) / height);
+            height = maxSize;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(reader.result as string);
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.src = reader.result as string;
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 export const LandingPage: React.FC<LandingPageProps> = ({
   onOpenLogin,
-  onOpenRegister,
   onOpenDemoMenu,
+  onLoginSuccess,
 }) => {
-  const [activeShowcaseTab, setActiveShowcaseTab] = useState<'menu' | 'whatsapp' | 'kitchen' | 'tables'>('menu');
-  const [monthlySales, setMonthlySales] = useState<number>(15000);
+  const formPanelRef = useRef<HTMLDivElement | null>(null);
+
   const [plans, setPlans] = useState<SubscriptionPlan[]>(() =>
     accountService.getSubscriptionPlans().filter((p) => p.isActive)
   );
   const [supportWhatsapp, setSupportWhatsapp] = useState<string>(() =>
     accountService.getSupportWhatsapp()
   );
-  const [whatsappNotice, setWhatsappNotice] = useState<string | null>(null);
+  const [landingConfig, setLandingConfig] = useState<LandingExplanationConfig>(() =>
+    accountService.getLandingConfig()
+  );
 
   useEffect(() => {
     const syncState = () => {
       setPlans(accountService.getSubscriptionPlans().filter((p) => p.isActive));
       setSupportWhatsapp(accountService.getSupportWhatsapp());
+      setLandingConfig(accountService.getLandingConfig());
     };
     syncState();
     const unsub = accountService.subscribe(syncState);
@@ -64,1244 +119,1442 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   }, []);
 
   const mensalPlan = plans.find((p) => p.period === 'mensal') || plans[0];
-  const cardappCost = mensalPlan ? mensalPlan.price : 29.99;
-  const appFeePercentage = 0.27;
-  const appLoss = monthlySales * appFeePercentage;
-  const savedAmount = Math.max(0, appLoss - cardappCost);
+  const monthlyPrice = mensalPlan ? mensalPlan.price : 29.99;
 
-  const [openFaq, setOpenFaq] = useState<number | null>(0);
-  const [copiedLink, setCopiedLink] = useState(false);
+  // Modo do painel direito: cadastro direto | login | recuperação
+  const [panelMode, setPanelMode] = useState<'register' | 'login' | 'recover'>('register');
+  const [regStep, setRegStep] = useState<1 | 2 | 3 | 4>(1);
 
-  const handleCopyLandingLink = () => {
-    const origin = window.location.origin;
-    const link = `${origin}/?view=landing`;
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(link);
-    }
-    setCopiedLink(true);
-    setTimeout(() => setCopiedLink(false), 2500);
-  };
+  // Campos de Cadastro Direto da Loja
+  const [regName, setRegName] = useState('');
+  const [regStoreName, setRegStoreName] = useState('');
+  const [regAddress, setRegAddress] = useState('');
+  const [regPhone, setRegPhone] = useState('');
+  const [regEmail, setRegEmail] = useState('');
+  const [emailSuggestion, setEmailSuggestion] = useState<string | null>(null);
+  const [regLogoBase64, setRegLogoBase64] = useState('');
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [regTagline, setRegTagline] = useState('');
+  const [regInstagram, setRegInstagram] = useState('');
+  const [regUsername, setRegUsername] = useState('');
+  const [regPassword, setRegPassword] = useState('');
+  const [showRegPassword, setShowRegPassword] = useState(false);
+  const [regError, setRegError] = useState('');
+  const [isSubmittingReg, setIsSubmittingReg] = useState(false);
 
-  const handleOpenWhatsapp = (customTopic?: string) => {
-    const cleanPhone = toWhatsAppE164(supportWhatsapp);
-    if (!cleanPhone) {
-      setWhatsappNotice(
-        'O WhatsApp oficial de atendimento ainda não foi configurado. Cadastre sua loja grátis por 5 dias para testar agora!'
-      );
-      window.setTimeout(() => {
-        setWhatsappNotice((prev) =>
-          prev?.includes('WhatsApp oficial') ? null : prev
-        );
-      }, 6000);
-      return;
-    }
-    const defaultText = `Olá! Gostaria de testar minha loja por 5 dias grátis no CARDAPP e conhecer os planos disponíveis.`;
-    const textToSend = customTopic || defaultText;
-    const url = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(textToSend)}`;
+  // Campos de Login
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [loginError, setLoginError] = useState('');
+  const [isLoginLoading, setIsLoginLoading] = useState(false);
+
+  // Recuperação de Conta
+  const [recoverStep, setRecoverStep] = useState<1 | 2 | 3>(1);
+  const [recoverIdentifier, setRecoverIdentifier] = useState('');
+  const [identifiedAccount, setIdentifiedAccount] = useState<UserAccount | null>(null);
+  const [recoverStoreNameInput, setRecoverStoreNameInput] = useState('');
+  const [recoverUsernameInput, setRecoverUsernameInput] = useState('');
+  const [recoverOwnerNameInput, setRecoverOwnerNameInput] = useState('');
+  const [recoverEmailInput, setRecoverEmailInput] = useState('');
+  const [recoverPhoneLast4Input, setRecoverPhoneLast4Input] = useState('');
+  const [recoverNewPassword, setRecoverNewPassword] = useState('');
+  const [recoverRepeatPassword, setRecoverRepeatPassword] = useState('');
+  const [showRecoverNewPassword, setShowRecoverNewPassword] = useState(false);
+  const [showRecoverRepeatPassword, setShowRecoverRepeatPassword] = useState(false);
+  const [recoverLoading, setRecoverLoading] = useState(false);
+  const [recoverError, setRecoverError] = useState('');
+  const [recoverSuccess, setRecoverSuccess] = useState('');
+
+  const usernameSecurity = useMemo(() => validateUsernameSecurity(regUsername), [regUsername]);
+  const passwordSecurity = useMemo(() => validatePasswordSecurity(regPassword), [regPassword]);
+  const recoverPasswordSecurity = useMemo(
+    () => validatePasswordSecurity(recoverNewPassword),
+    [recoverNewPassword]
+  );
+
+  const usernameHasAccents = useMemo(() => hasAccentsOrDiacritics(regUsername), [regUsername]);
+  const passwordHasAccents = useMemo(() => hasAccentsOrDiacritics(regPassword), [regPassword]);
+  const recoverPasswordHasAccents = useMemo(
+    () => hasAccentsOrDiacritics(recoverNewPassword),
+    [recoverNewPassword]
+  );
+
+  const passwordsMatch = useMemo(
+    () =>
+      recoverNewPassword.length > 0 &&
+      recoverRepeatPassword.length > 0 &&
+      recoverNewPassword === recoverRepeatPassword,
+    [recoverNewPassword, recoverRepeatPassword]
+  );
+
+  const previewSlug = useMemo(() => {
+    const clean = regStoreName
+      .toLowerCase()
+      .trim()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    return clean || 'nome-da-sua-loja';
+  }, [regStoreName]);
+
+  const handleOpenWhatsappSupport = () => {
+    const cleanPhone = toWhatsAppE164(supportWhatsapp || '5584986113980');
+    const text =
+      'Olá! Quero saber mais sobre o Cardapp, os 5 dias grátis e a assinatura mensal.';
+    const url = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
-  const handleAcquirePlan = (plan: SubscriptionPlan) => {
-    if (onOpenRegister) {
-      onOpenRegister();
-      return;
+  const handleProfilePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setRegError('');
+    setIsUploadingLogo(true);
+    try {
+      const compressed = await compressProfileImage(file);
+      setRegLogoBase64(compressed);
+    } catch (err: any) {
+      setRegError(err?.message || 'Erro ao processar a foto da loja.');
+    } finally {
+      setIsUploadingLogo(false);
+      e.target.value = '';
     }
-    handleOpenWhatsapp(
-      `Olá! Quero testar minha loja por 5 dias grátis e contratar o plano "${plan.name}" (${formatCurrency(plan.price)}) no CARDAPP.`
-    );
   };
 
-  const faqs = [
-    {
-      q: 'Como funciona o período de 5 dias grátis para testar minha loja?',
-      a: 'Ao criar sua conta em menos de dois minutos, sua loja já nasce liberada com todos os recursos premium por 5 dias corridos sem cobrar cartão nem exigir compromisso. Você monta seu cardápio, compartilha seu link oficial e recebe pedidos reais antes de decidir pela assinatura.',
-    },
-    {
-      q: 'O CARDAPP desconta alguma porcentagem ou comissão sobre os pedidos?',
-      a: `Absolutamente NÃO. Trabalhamos com assinatura fixa sem taxas por venda. Todo o faturamento de seus pedidos é 100% seu, depositado diretamente em sua chave Pix ou recebido na maquininha sem intermediários.`,
-    },
-    {
-      q: 'Os clientes precisam baixar algum aplicativo na App Store ou Google Play?',
-      a: 'Nenhum download é necessário. O cardápio abre instantaneamente no navegador de qualquer celular, seja pelo link na bio do Instagram, WhatsApp ou QR Code exclusivo da mesa.',
-    },
-    {
-      q: 'Como os pedidos chegam para a equipe de atendimento e cozinha?',
-      a: 'O sistema gera uma comanda estruturada com todos os itens, adicionais, endereço e pagamento direto no WhatsApp comercial da sua loja e no painel em tempo real, com alerta sonoro e impressão térmica em 1 clique.',
-    },
-    {
-      q: 'É possível imprimir comandas na cozinha em impressora térmica?',
-      a: 'Sim. O sistema possui formatação nativa para impressoras térmicas padrão de 58mm e 80mm, destacando o número do pedido, modalidade e observações de preparo.',
-    },
-    {
-      q: 'Existe contrato de fidelidade ou multa de cancelamento?',
-      a: 'Nenhum contrato de fidelidade. Você testa por 5 dias grátis e, após ativar seu plano, escolhe o ciclo que melhor atende ao seu negócio sem cobranças automáticas surpresa.',
-    },
-  ];
+  const scrollFormTop = () => {
+    if (formPanelRef.current) {
+      formPanelRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const handleNextRegStep = () => {
+    setRegError('');
+
+    if (regStep === 1) {
+      if (!regName.trim() || regName.trim().length < 3) {
+        setRegError('Informe seu nome completo (mínimo de 3 letras).');
+        scrollFormTop();
+        return;
+      }
+      if (!regStoreName.trim() || regStoreName.trim().length < 2) {
+        setRegError('Informe o nome do seu estabelecimento / loja.');
+        scrollFormTop();
+        return;
+      }
+      setRegStep(2);
+      scrollFormTop();
+      return;
+    }
+
+    if (regStep === 2) {
+      if (!regAddress.trim() || regAddress.trim().length < 5) {
+        setRegError('Informe o endereço completo da loja (rua, número, bairro/cidade).');
+        scrollFormTop();
+        return;
+      }
+      if (!regLogoBase64 || !regLogoBase64.trim()) {
+        setRegError('Envie a foto de perfil ou logomarca da sua loja para exibir no topo do cardápio.');
+        scrollFormTop();
+        return;
+      }
+      setRegStep(3);
+      scrollFormTop();
+      return;
+    }
+
+    if (regStep === 3) {
+      if (!regPhone.trim() || !isValidBrazilPhone(regPhone)) {
+        setRegError('Informe um número de WhatsApp válido com DDD (Ex: (11) 98765-4321).');
+        scrollFormTop();
+        return;
+      }
+      const normalizedEmail = regEmail.trim().toLowerCase();
+      const emailValidation = emailVerificationService.validateEmail(normalizedEmail);
+      if (!normalizedEmail || !emailValidation.isValid) {
+        setRegError(emailValidation.errorMessage || 'Informe um endereço de e-mail válido.');
+        scrollFormTop();
+        return;
+      }
+      setRegStep(4);
+      scrollFormTop();
+    }
+  };
+
+  const handleRegisterSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (regStep < 4) {
+      handleNextRegStep();
+      return;
+    }
+
+    setRegError('');
+
+    if (!regName.trim() || regName.trim().length < 3) {
+      setRegStep(1);
+      setRegError('Informe seu nome completo (mínimo de 3 letras).');
+      scrollFormTop();
+      return;
+    }
+
+    if (!regStoreName.trim() || regStoreName.trim().length < 2) {
+      setRegStep(1);
+      setRegError('Informe o nome do seu estabelecimento / loja.');
+      scrollFormTop();
+      return;
+    }
+
+    if (!regAddress.trim() || regAddress.trim().length < 5) {
+      setRegStep(2);
+      setRegError('Informe o endereço completo da loja (rua, número, bairro/cidade).');
+      scrollFormTop();
+      return;
+    }
+
+    if (!regLogoBase64 || !regLogoBase64.trim()) {
+      setRegStep(2);
+      setRegError('Envie a foto de perfil ou logomarca da sua loja para exibir no topo do cardápio.');
+      scrollFormTop();
+      return;
+    }
+
+    if (!regPhone.trim() || !isValidBrazilPhone(regPhone)) {
+      setRegStep(3);
+      setRegError('Informe um número de WhatsApp válido com DDD (Ex: (11) 98765-4321).');
+      scrollFormTop();
+      return;
+    }
+
+    const normalizedEmail = regEmail.trim().toLowerCase();
+    const emailValidation = emailVerificationService.validateEmail(normalizedEmail);
+    if (!normalizedEmail || !emailValidation.isValid) {
+      setRegStep(3);
+      setRegError(emailValidation.errorMessage || 'Informe um endereço de e-mail válido.');
+      scrollFormTop();
+      return;
+    }
+
+    if (!usernameSecurity.isValid) {
+      if (usernameHasAccents) {
+        setRegError('Não é permitido usar acentos ou cedilhas no nome de usuário.');
+      } else if (regUsername.trim().length !== 8) {
+        setRegError(
+          `O nome de usuário deve ter exatamente 8 caracteres (digitado ${regUsername.trim().length}/8).`
+        );
+      } else {
+        setRegError(
+          'O nome de usuário deve ter exatamente 8 caracteres, com maiúscula, minúscula, número, caractere especial e sem espaços.'
+        );
+      }
+      scrollFormTop();
+      return;
+    }
+
+    if (!passwordSecurity.isValid) {
+      if (passwordHasAccents) {
+        setRegError('Não é permitido usar acentos ou cedilhas na senha.');
+      } else if (regPassword.length !== 8) {
+        setRegError(
+          `A senha deve ter exatamente 8 caracteres (digitado ${regPassword.length}/8).`
+        );
+      } else {
+        setRegError(
+          'A senha deve ter exatamente 8 caracteres, com maiúscula, minúscula, número, caractere especial e sem espaços.'
+        );
+      }
+      scrollFormTop();
+      return;
+    }
+
+    setIsSubmittingReg(true);
+    try {
+      const res = accountService.registerClientAccount({
+        name: regName.trim(),
+        storeName: regStoreName.trim(),
+        logoBase64: regLogoBase64,
+        address: regAddress.trim(),
+        tagline: regTagline.trim(),
+        instagramHandle: regInstagram.trim(),
+        phoneWhatsapp: regPhone.trim(),
+        email: normalizedEmail,
+        username: regUsername.trim(),
+        password: regPassword,
+      });
+
+      if (!res.success) {
+        setRegError(res.message);
+        scrollFormTop();
+        return;
+      }
+
+      emailVerificationService.clearSession();
+      const loginRes = accountService.login(regUsername.trim(), regPassword);
+      if (loginRes.success && loginRes.user && onLoginSuccess) {
+        onLoginSuccess(loginRes.user);
+      } else {
+        setPanelMode('login');
+        setLoginUsername(regUsername.trim());
+        setLoginError('Loja criada com sucesso! Entre com seu usuário e senha abaixo.');
+      }
+    } finally {
+      setIsSubmittingReg(false);
+    }
+  };
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError('');
+
+    if (!loginUsername.trim() || !loginPassword.trim()) {
+      setLoginError('Preencha o nome de usuário e a senha para entrar.');
+      return;
+    }
+
+    setIsLoginLoading(true);
+    try {
+      const result = await accountService.loginAsync(loginUsername, loginPassword);
+      if (result.success && result.user) {
+        if (onLoginSuccess) {
+          onLoginSuccess(result.user);
+        } else if (onOpenLogin) {
+          onOpenLogin();
+        }
+      } else {
+        setLoginError(result.message);
+      }
+    } catch {
+      setLoginError('Erro ao entrar na conta. Tente novamente.');
+    } finally {
+      setIsLoginLoading(false);
+    }
+  };
+
+  const handleIdentifyAccountForRecovery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRecoverError('');
+    setRecoverSuccess('');
+
+    const clean = recoverIdentifier.trim();
+    if (!clean) {
+      setRecoverError('Informe seu nome de usuário ou e-mail cadastrado.');
+      return;
+    }
+
+    setRecoverLoading(true);
+    try {
+      const account = await accountService.findAccountByUsernameOrEmailAsync(clean);
+      if (!account) {
+        setRecoverError('Nenhuma conta encontrada com este usuário ou e-mail.');
+        return;
+      }
+      setIdentifiedAccount(account);
+      setRecoverStoreNameInput('');
+      setRecoverUsernameInput('');
+      setRecoverOwnerNameInput('');
+      setRecoverEmailInput('');
+      setRecoverPhoneLast4Input('');
+      setRecoverStep(2);
+      setRecoverSuccess('Conta localizada. Confirme os dados abaixo para redefinir sua senha.');
+    } catch {
+      setRecoverError('Erro ao consultar conta. Tente novamente.');
+    } finally {
+      setRecoverLoading(false);
+    }
+  };
+
+  const handleVerifyRecoveryConfirmation = (e: React.FormEvent) => {
+    e.preventDefault();
+    setRecoverError('');
+    if (!identifiedAccount) return;
+
+    const cleanStoreInput = recoverStoreNameInput.trim().toLowerCase();
+    const actualStoreName = (identifiedAccount.storeName || '').trim().toLowerCase();
+    const cleanUsernameInput = recoverUsernameInput.trim().toLowerCase();
+    const actualUsername = (identifiedAccount.username || '').trim().toLowerCase();
+    const cleanOwnerInput = recoverOwnerNameInput.trim().toLowerCase();
+    const actualOwnerName = (identifiedAccount.name || '').trim().toLowerCase();
+    const cleanEmailInput = recoverEmailInput.trim().toLowerCase();
+    const actualEmail = (identifiedAccount.email || '').trim().toLowerCase();
+    const cleanPhoneInput = recoverPhoneLast4Input.trim().replace(/\D/g, '');
+    const actualPhoneLast4 = (identifiedAccount.phoneWhatsapp || '').replace(/\D/g, '').slice(-4);
+
+    if (!cleanStoreInput || cleanStoreInput !== actualStoreName) {
+      setRecoverError('O nome da loja não confere com o cadastrado.');
+      return;
+    }
+    if (!cleanUsernameInput || cleanUsernameInput !== actualUsername) {
+      setRecoverError('O nome de usuário não confere com o cadastrado.');
+      return;
+    }
+    if (!cleanOwnerInput || cleanOwnerInput !== actualOwnerName) {
+      setRecoverError('O nome completo do responsável não confere.');
+      return;
+    }
+    if (actualEmail && cleanEmailInput !== actualEmail) {
+      setRecoverError('O e-mail oficial informado não confere.');
+      return;
+    }
+    if (actualPhoneLast4 && (cleanPhoneInput.length !== 4 || cleanPhoneInput !== actualPhoneLast4)) {
+      setRecoverError('Os 4 últimos dígitos do WhatsApp não conferem.');
+      return;
+    }
+
+    setRecoverStep(3);
+    setRecoverSuccess('Identidade confirmada. Crie sua nova senha abaixo.');
+  };
+
+  const handleSaveNewPasswordDirect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRecoverError('');
+
+    if (!recoverNewPassword.trim() || !recoverRepeatPassword.trim()) {
+      setRecoverError('Preencha a nova senha e confirme no segundo campo.');
+      return;
+    }
+    if (recoverNewPassword !== recoverRepeatPassword) {
+      setRecoverError('As senhas digitadas não coincidem.');
+      return;
+    }
+    if (!recoverPasswordSecurity.isValid) {
+      setRecoverError('A nova senha deve cumprir todos os requisitos de segurança.');
+      return;
+    }
+
+    setRecoverLoading(true);
+    try {
+      const result = await accountService.resetPasswordDirectly(
+        recoverIdentifier,
+        recoverNewPassword
+      );
+      if (result.success && result.user) {
+        if (onLoginSuccess) onLoginSuccess(result.user);
+      } else {
+        setRecoverError(result.message);
+      }
+    } catch {
+      setRecoverError('Erro ao salvar nova senha. Tente novamente.');
+    } finally {
+      setRecoverLoading(false);
+    }
+  };
+
+  const switchToLoginPanel = () => {
+    setPanelMode('login');
+    setLoginError('');
+    scrollFormTop();
+  };
 
   return (
-    <div className="min-h-screen bg-[#06070A] text-slate-100 selection:bg-amber-400/30 selection:text-white font-sans overflow-x-hidden">
-      {/* Top Hospitality Announcement Strip */}
-      <div className="bg-[#0B0D13] text-slate-300 py-2.5 px-4 text-xs font-medium text-center flex items-center justify-center gap-2 border-b border-white/10">
-        <ShieldCheck className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-        <span className="tracking-wide text-slate-300">
-          Experimente sua própria loja por <strong className="text-amber-300">5 dias grátis</strong> · Plano a partir de{' '}
-          <strong className="text-white tabular-nums">{formatCurrency(cardappCost)}</strong> ·{' '}
-          <strong className="text-emerald-400">0% de comissão</strong>
-        </span>
-      </div>
+    <div className="min-h-screen bg-[#FFFDF7] text-slate-900 font-sans flex flex-col">
+      {/* BARRA SUPERIOR CENTRALIZADA COM O NOME Card (Branco) app (Amarelo) */}
+      <header className="sticky top-0 z-40 bg-white border-b-2 border-amber-300 shadow-xs">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 sm:py-3.5 grid grid-cols-1 sm:grid-cols-3 items-center gap-3">
+          {/* Esquerda (espaço de equilíbrio no desktop / link de exemplo) */}
+          <div className="hidden sm:flex items-center justify-start">
+            <button
+              type="button"
+              onClick={onOpenDemoMenu}
+              className="text-xs font-bold text-slate-700 hover:text-slate-950 hover:underline transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Ver Cardápio Exemplo
+            </button>
+          </div>
 
-      {/* Single-Line Top Bar (3 Zones) */}
-      <header className="sticky top-0 z-40 bg-[#06070A]/90 backdrop-blur-xl border-b border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-20 flex items-center justify-between gap-4">
-          {/* Zone A: Brand */}
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-300 via-amber-400 to-amber-600 text-slate-950 flex items-center justify-center shadow-lg shadow-amber-500/15 shrink-0">
-              <ForkKnifeIcon className="w-5 h-5 stroke-[2.4]" />
-            </div>
-            <div className="whitespace-nowrap">
-              <span className="font-serif font-bold text-lg tracking-wide text-white block leading-none">
-                CARDAPP
-              </span>
-              <span className="text-[10px] font-medium text-slate-400 tracking-[0.2em] uppercase block mt-1">
-                SF Tecnologia
+          {/* CENTRO: Nome "Card" (Branco) + "app" (Amarelo) centralizado na parte superior */}
+          <div className="flex items-center justify-center">
+            <div className="inline-flex items-center gap-2 bg-slate-950 px-4 py-1.5 rounded-xl border-2 border-amber-400 shadow-xs">
+              <div className="w-6 h-6 rounded-md bg-amber-400 text-slate-950 flex items-center justify-center shrink-0">
+                <ForkKnifeIcon className="w-3.5 h-3.5 stroke-[2.2]" />
+              </div>
+              <span className="font-display font-bold text-lg tracking-tight leading-none select-none">
+                <span className="text-white">Card</span>
+                <span className="text-amber-400">app</span>
               </span>
             </div>
           </div>
 
-          {/* Zone B: Navigation Links */}
-          <nav className="hidden lg:flex items-center gap-7 text-xs font-medium text-slate-300 tracking-wide whitespace-nowrap">
-            <a href="#como-funciona" className="hover:text-amber-300 transition-colors whitespace-nowrap shrink-0">
-              Como Funciona
-            </a>
-            <a href="#telas" className="hover:text-amber-300 transition-colors whitespace-nowrap shrink-0">
-              Experiência
-            </a>
-            <a href="#comparativo" className="hover:text-amber-300 transition-colors whitespace-nowrap shrink-0">
-              Lucratividade
-            </a>
-            <a href="#recursos" className="hover:text-amber-300 transition-colors whitespace-nowrap shrink-0">
-              Recursos
-            </a>
-            <a href="#planos" className="hover:text-amber-300 transition-colors whitespace-nowrap shrink-0">
-              Planos
-            </a>
-            <a href="#faq" className="hover:text-amber-300 transition-colors whitespace-nowrap shrink-0">
-              Dúvidas
-            </a>
-          </nav>
-
-          {/* Zone C: Action Cluster */}
-          <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={handleCopyLandingLink}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-300 hover:bg-white/5 border border-white/10 transition-all cursor-pointer whitespace-nowrap shrink-0"
-            >
-              {copiedLink ? (
-                <Check className="w-3.5 h-3.5 text-emerald-400 stroke-[2.5]" />
-              ) : (
-                <Share2 className="w-3.5 h-3.5 text-amber-400" />
-              )}
-              <span>{copiedLink ? 'Copiado' : 'Compartilhar'}</span>
-            </button>
-
-            {onOpenRegister && (
-              <button
-                type="button"
-                onClick={onOpenRegister}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-slate-950 bg-gradient-to-r from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 transition-all shadow-lg shadow-amber-500/20 cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
-              >
-                <Store className="w-3.5 h-3.5" />
-                <span>Testar 5 Dias Grátis</span>
-              </button>
-            )}
-
-            {onOpenLogin && (
-              <button
-                type="button"
-                onClick={onOpenLogin}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-medium text-white bg-white/5 hover:bg-white/10 border border-white/10 transition-all cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Lock className="w-3.5 h-3.5 text-amber-400" />
-                <span>Entrar</span>
-              </button>
-            )}
-
+          {/* Direita: Ação principal única para quem já tem conta */}
+          <div className="flex items-center justify-center sm:justify-end gap-4">
             <button
               type="button"
               onClick={onOpenDemoMenu}
-              className="hidden xl:inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 transition-all cursor-pointer whitespace-nowrap shrink-0"
+              className="sm:hidden text-xs font-semibold text-slate-700 hover:text-slate-950 underline cursor-pointer whitespace-nowrap"
             >
-              <ForkKnifeIcon className="w-3.5 h-3.5 text-amber-400" />
-              <span>Cardápio Ao Vivo</span>
+              Ver Exemplo
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (panelMode === 'login') {
+                  setPanelMode('register');
+                  scrollFormTop();
+                } else {
+                  switchToLoginPanel();
+                }
+              }}
+              className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs transition-colors shadow-2xs cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5"
+            >
+              {panelMode === 'login' ? (
+                <>
+                  <Store className="w-3.5 h-3.5" />
+                  <span>Criar Minha Loja</span>
+                </>
+              ) : (
+                <>
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Entrar na Conta</span>
+                </>
+              )}
             </button>
           </div>
         </div>
       </header>
 
-      {/* HERO SECTION: LUXURY EDITORIAL ATMOSPHERE */}
-      <section className="relative overflow-hidden border-b border-white/10">
-        {/* Background photography with soft obsidian scrim */}
-        <div className="absolute inset-0 bg-[#07090E]">
-          <img
-            src={heroLuxuryImg}
-            alt="Ambiente gastronômico refinado com cardápio digital"
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover opacity-30 scale-105"
-          />
-          <div className="absolute inset-0 bg-gradient-to-b from-[#06070A]/90 via-[#06070A]/75 to-[#06070A]" />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#06070A] via-[#06070A]/75 to-transparent" />
-        </div>
-
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-16 pb-20 sm:pt-24 sm:pb-24 relative z-10">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-            {/* Hero Copy */}
-            <div className="lg:col-span-7 space-y-7 text-left">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.26em] text-amber-400">
-                Excelência em Pedidos Digitais · Zero Comissão
+      {/* CONTEÚDO PRINCIPAL: EXPLICAÇÃO DO VALOR MENSAL + INFORMAÇÕES PARA PREENCHER */}
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+          {/* COLUNA ESQUERDA: EXPLICAÇÃO CLARA SOBRE VALOR MENSAL, TESTE GRÁTIS E PLANOS */}
+          <section className="lg:col-span-5 space-y-4">
+            <div className="space-y-2">
+              <p className="text-xs font-bold uppercase tracking-wide text-amber-800">
+                {landingConfig.heroTag}
               </p>
-
-              <h1 className="font-serif text-3xl sm:text-5xl lg:text-[3.35rem] font-bold text-white tracking-tight leading-[1.12]">
-                Seu restaurante merece um cardápio à altura da sua{' '}
-                <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-amber-300 to-amber-500 italic font-semibold">
-                  gastronomia
-                </span>
-                .
+              <h1 className="font-display text-lg sm:text-xl font-bold text-slate-950 tracking-tight leading-snug">
+                {landingConfig.heroTitle}
               </h1>
-
-              <p className="text-sm sm:text-base text-slate-300 max-w-xl leading-relaxed">
-                Receba pedidos impecáveis diretamente no WhatsApp e na cozinha da sua operação, sem
-                intermediários e sem descontar comissão por venda. Seu cliente acessa instantaneamente
-                pelo celular sem precisar baixar aplicativo.
+              <p className="text-sm text-slate-700 leading-relaxed">
+                {landingConfig.heroSubtitle}
               </p>
+            </div>
 
-              {/* Motivating 5-Day Free Trial Editorial Callout */}
-              <div className="p-5 rounded-2xl bg-gradient-to-r from-amber-500/15 via-amber-400/10 to-transparent border-l-2 border-amber-400 backdrop-blur-md max-w-xl">
-                <p className="text-xs sm:text-sm text-amber-100 leading-relaxed font-medium">
-                  <strong className="text-amber-300 font-semibold">
-                    Dê o primeiro passo hoje sem riscos:
-                  </strong>{' '}
-                  abra sua loja agora, cadastre seus pratos com fotos exclusivas e{' '}
-                  <strong className="text-white underline decoration-amber-400/70 underline-offset-4">
-                    teste tudo gratuitamente por 5 dias
-                  </strong>{' '}
-                  para ver seus próprios clientes comprando direto do seu link antes de investir um
-                  centavo.
+            {/* Cartão Amarelo e Branco com Explicação do Valor Mensal e Planos */}
+            <div className="bg-white rounded-2xl border-2 border-amber-400 shadow-xs overflow-hidden">
+              <div className="bg-amber-400 px-5 py-3.5 text-slate-950">
+                <span className="text-xs font-bold uppercase tracking-wide block text-slate-900">
+                  {landingConfig.monthlyCardLabel}
+                </span>
+                <div className="flex items-baseline gap-1.5 mt-1">
+                  <span className="text-xl sm:text-2xl font-bold tracking-tight tabular-nums text-slate-950">
+                    {formatCurrency(monthlyPrice)}
+                  </span>
+                  <span className="text-xs sm:text-sm font-semibold text-slate-900">
+                    {landingConfig.monthlySuffix}
+                  </span>
+                </div>
+                <p className="text-xs font-medium text-slate-950 mt-1.5 leading-snug">
+                  {landingConfig.monthlyExplanation}
                 </p>
               </div>
 
-              <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-4">
-                {onOpenRegister ? (
-                  <button
-                    type="button"
-                    onClick={onOpenRegister}
-                    className="px-7 py-4 rounded-xl bg-gradient-to-r from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-slate-950 font-bold text-sm transition-all shadow-2xl shadow-amber-500/25 active:scale-98 flex items-center justify-center gap-2.5 cursor-pointer"
-                  >
-                    <Sparkles className="w-4 h-4 text-slate-950" />
-                    <span>Testar Minha Loja 5 Dias Grátis</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => handleOpenWhatsapp()}
-                    className="px-7 py-4 rounded-xl bg-gradient-to-r from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-slate-950 font-bold text-sm transition-all shadow-2xl shadow-amber-500/25 active:scale-98 flex items-center justify-center gap-2.5 cursor-pointer"
-                  >
-                    <Sparkles className="w-4 h-4 text-slate-950" />
-                    <span>Começar 5 Dias Grátis Agora</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
+              <div className="p-4 sm:p-5 space-y-4 text-slate-900 bg-white">
+                <div className="space-y-2 text-sm">
+                  <div className="flex items-start gap-2.5">
+                    <Check className="w-4 h-4 text-amber-600 stroke-[2.5] shrink-0 mt-0.5" />
+                    <span className="text-slate-700">
+                      <strong className="text-slate-950 font-semibold">
+                        {landingConfig.benefit1Title}
+                      </strong>{' '}
+                      {landingConfig.benefit1Text}
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-2.5">
+                    <Check className="w-4 h-4 text-amber-600 stroke-[2.5] shrink-0 mt-0.5" />
+                    <span className="text-slate-700">
+                      <strong className="text-slate-950 font-semibold">
+                        {landingConfig.benefit2Title}
+                      </strong>{' '}
+                      {landingConfig.benefit2Text}
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-2.5">
+                    <Check className="w-4 h-4 text-amber-600 stroke-[2.5] shrink-0 mt-0.5" />
+                    <span className="text-slate-700">
+                      <strong className="text-slate-950 font-semibold">
+                        {landingConfig.benefit3Title}
+                      </strong>{' '}
+                      {landingConfig.benefit3Text}
+                    </span>
+                  </div>
+                </div>
+
+                {plans.length > 0 && (
+                  <div className="pt-3 border-t border-amber-200 space-y-2">
+                    <span className="text-xs font-bold uppercase tracking-wide text-slate-900 block">
+                      {landingConfig.plansSectionTitle}
+                    </span>
+                    <div className="divide-y divide-amber-100 text-sm">
+                      {plans.map((plan) => (
+                        <div
+                          key={plan.id}
+                          className="py-2 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-semibold text-slate-950 block">{plan.name}</span>
+                            <span className="text-xs text-slate-600 block">
+                              {plan.period === 'vitalicio'
+                                ? 'Acesso sem vencimento'
+                                : `${plan.durationDays} dias de acesso completo`}
+                            </span>
+                            {plan.description && (
+                              <span className="text-xs text-slate-500 block mt-0.5">
+                                {plan.description}
+                              </span>
+                            )}
+                          </div>
+                          <span className="font-bold text-slate-950 text-sm tabular-nums shrink-0 bg-amber-100 px-2.5 py-1 rounded-lg border border-amber-300">
+                            {formatCurrency(plan.price)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 )}
 
-                <button
-                  type="button"
-                  onClick={onOpenDemoMenu}
-                  className="px-7 py-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-white border border-white/15 font-semibold text-sm transition-all flex items-center justify-center gap-2.5 cursor-pointer backdrop-blur-md"
-                >
-                  <ForkKnifeIcon className="w-4 h-4 text-amber-400" />
-                  <span>Explorar Cardápio Ao Vivo</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Hero Framed Image Composition */}
-            <div className="lg:col-span-5">
-              <div className="relative rounded-3xl overflow-hidden border border-amber-400/25 bg-[#0D1017] shadow-2xl">
-                <div className="aspect-[4/3] w-full bg-gradient-to-br from-slate-900 to-slate-950 overflow-hidden">
-                  <img
-                    src={heroLuxuryImg}
-                    alt="Mesa elegante de restaurante com cardápio digital no smartphone"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#06070A] via-[#06070A]/85 to-transparent p-6 pt-14">
-                  <div className="flex items-end justify-between gap-4">
-                    <div>
-                      <span className="text-[10px] uppercase tracking-[0.22em] text-amber-400 font-semibold block">
-                        Acesso Instantâneo
-                      </span>
-                      <p className="font-serif text-lg font-semibold text-white mt-0.5">
-                        Link exclusivo e QR Code de mesa
-                      </p>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <span className="text-xs text-slate-400 block">Comissão</span>
-                      <span className="text-xl font-bold text-emerald-400 tabular-nums">0%</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Four Architectural Value Pillars */}
-          <div className="mt-16 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-left">
-            <div className="p-6 rounded-2xl bg-[#0D1017]/90 border border-white/10 space-y-2 hover:border-amber-400/40 transition-colors">
-              <span className="text-lg font-serif font-bold text-emerald-400 tabular-nums block">0%</span>
-              <h3 className="font-semibold text-sm text-white">Comissão Zero</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Cada real vendido pertence integralmente ao caixa do seu estabelecimento.
-              </p>
-            </div>
-
-            <div className="p-6 rounded-2xl bg-[#0D1017]/90 border border-white/10 space-y-2 hover:border-amber-400/40 transition-colors">
-              <span className="text-lg font-serif font-bold text-amber-300 block">Pix Direto</span>
-              <h3 className="font-semibold text-sm text-white">Recebimento Imediato</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                O cliente paga direto na sua chave Pix, maquininha ou dinheiro sem retenções.
-              </p>
-            </div>
-
-            <div className="p-6 rounded-2xl bg-[#0D1017]/90 border border-white/10 space-y-2 hover:border-amber-400/40 transition-colors">
-              <span className="text-lg font-serif font-bold text-sky-300 block">Web Express</span>
-              <h3 className="font-semibold text-sm text-white">Sem Baixar Aplicativo</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Abre em qualquer celular no mesmo segundo pelo link oficial da sua marca.
-              </p>
-            </div>
-
-            <div className="p-6 rounded-2xl bg-[#0D1017]/90 border border-white/10 space-y-2 hover:border-amber-400/40 transition-colors">
-              <span className="text-lg font-serif font-bold text-amber-300 tabular-nums block">5 Dias</span>
-              <h3 className="font-semibold text-sm text-white">Teste Grátis Real</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Experimente todas as ferramentas na prática antes de escolher o seu plano.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION: COMO FUNCIONA */}
-      <section id="como-funciona" className="py-20 max-w-7xl mx-auto px-4 sm:px-6">
-        <div className="text-center space-y-3 mb-14">
-          <span className="text-[11px] font-semibold uppercase text-amber-400 tracking-[0.26em] block">
-            Fluxo Operacional
-          </span>
-          <h2 className="font-serif text-2xl sm:text-3xl md:text-4xl font-bold text-white tracking-tight">
-            Como funciona na prática
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-400 max-w-lg mx-auto leading-relaxed">
-            Quatro etapas objetivas para colocar seu restaurante no ar com apresentação de alto padrão.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-          <div className="p-6 rounded-2xl bg-[#0D1017] border border-white/10 space-y-4 hover:border-amber-400/30 transition-colors">
-            <span className="inline-flex w-10 h-10 rounded-xl bg-amber-400 text-slate-950 items-center justify-center font-bold text-sm tabular-nums">
-              01
-            </span>
-            <h3 className="font-semibold text-base text-white">Cadastro Inteligente</h3>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Insira seus pratos, bebidas, fotos e adicionais no painel exclusivo com preço e descrição refinada.
-            </p>
-          </div>
-
-          <div className="p-6 rounded-2xl bg-[#0D1017] border border-white/10 space-y-4 hover:border-amber-400/30 transition-colors">
-            <span className="inline-flex w-10 h-10 rounded-xl bg-amber-400 text-slate-950 items-center justify-center font-bold text-sm tabular-nums">
-              02
-            </span>
-            <h3 className="font-semibold text-base text-white">Link & QR Code</h3>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Divulgue o endereço exclusivo da loja no Instagram e WhatsApp e gere plaquinhas elegantes para mesas.
-            </p>
-          </div>
-
-          <div className="p-6 rounded-2xl bg-[#0D1017] border border-white/10 space-y-4 hover:border-amber-400/30 transition-colors">
-            <span className="inline-flex w-10 h-10 rounded-xl bg-amber-400 text-slate-950 items-center justify-center font-bold text-sm tabular-nums">
-              03
-            </span>
-            <h3 className="font-semibold text-base text-white">Pedido Fluido</h3>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              O cliente escolhe Delivery, Retirada ou Mesa, seleciona o bairro com taxa automática e finaliza em segundos.
-            </p>
-          </div>
-
-          <div className="p-6 rounded-2xl bg-[#0D1017] border border-white/10 space-y-4 hover:border-amber-400/30 transition-colors">
-            <span className="inline-flex w-10 h-10 rounded-xl bg-amber-400 text-slate-950 items-center justify-center font-bold text-sm tabular-nums">
-              04
-            </span>
-            <h3 className="font-semibold text-base text-white">WhatsApp & Cozinha</h3>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              A comanda chega organizada no seu WhatsApp e painel com alerta sonoro e impressão térmica imediata.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION: SHOWCASE VISUAL & INTERATIVO */}
-      <section id="telas" className="py-20 bg-[#0A0D14] border-y border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6">
-          <div className="text-center space-y-3 mb-10">
-            <span className="text-[11px] font-semibold uppercase text-amber-400 tracking-[0.26em] block">
-              Experiência Ao Vivo
-            </span>
-            <h2 className="font-serif text-2xl sm:text-3xl md:text-4xl font-bold text-white tracking-tight">
-              Cada detalhe desenhado para converter
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-400 max-w-lg mx-auto">
-              Combine apresentação gastronômica de luxo com velocidade operacional no salão e delivery.
-            </p>
-          </div>
-
-          {/* Interactive Tabs */}
-          <div className="flex flex-wrap justify-center gap-2.5 mb-10">
-            <button
-              type="button"
-              onClick={() => setActiveShowcaseTab('menu')}
-              className={`px-5 py-3 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
-                activeShowcaseTab === 'menu'
-                  ? 'bg-amber-400 text-slate-950 shadow-lg shadow-amber-500/20'
-                  : 'bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10'
-              }`}
-            >
-              <Smartphone className="w-4 h-4" />
-              <span>Cardápio no Celular</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveShowcaseTab('whatsapp')}
-              className={`px-5 py-3 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
-                activeShowcaseTab === 'whatsapp'
-                  ? 'bg-amber-400 text-slate-950 shadow-lg shadow-amber-500/20'
-                  : 'bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10'
-              }`}
-            >
-              <MessageCircle className="w-4 h-4" />
-              <span>Comanda no WhatsApp</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveShowcaseTab('kitchen')}
-              className={`px-5 py-3 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
-                activeShowcaseTab === 'kitchen'
-                  ? 'bg-amber-400 text-slate-950 shadow-lg shadow-amber-500/20'
-                  : 'bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10'
-              }`}
-            >
-              <Printer className="w-4 h-4" />
-              <span>Impressão Térmica</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveShowcaseTab('tables')}
-              className={`px-5 py-3 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
-                activeShowcaseTab === 'tables'
-                  ? 'bg-amber-400 text-slate-950 shadow-lg shadow-amber-500/20'
-                  : 'bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10'
-              }`}
-            >
-              <QrCode className="w-4 h-4" />
-              <span>QR Code para Mesas</span>
-            </button>
-          </div>
-
-          {/* Tab Panel */}
-          <div className="bg-[#10141E] rounded-3xl border border-white/10 p-6 sm:p-10 shadow-2xl">
-            {activeShowcaseTab === 'menu' && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-                <div className="lg:col-span-5 space-y-5">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-amber-400 block">
-                    Visão do Cliente Final
-                  </span>
-                  <h3 className="font-serif text-xl sm:text-2xl font-bold text-white leading-snug">
-                    Navegação editorial fluida na palma da mão
-                  </h3>
-                  <p className="text-sm text-slate-300 leading-relaxed">
-                    Categorias elegantes, fotos apetitosas e customização intuitiva para o cliente montar o pedido em segundos.
-                  </p>
-                  <div className="space-y-3 text-xs text-slate-300">
-                    <p className="flex items-center gap-2.5">
-                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>
-                        <strong className="text-white">Frete Automático:</strong> taxa calculada pelo bairro selecionado.
-                      </span>
-                    </p>
-                    <p className="flex items-center gap-2.5">
-                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>
-                        <strong className="text-white">Todos os Canais:</strong> Delivery, Retirada no Balcão ou Mesa.
-                      </span>
-                    </p>
-                    <p className="flex items-center gap-2.5">
-                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>
-                        <strong className="text-white">Pagamento Direto:</strong> Pix, Cartão ou Dinheiro com cálculo de troco.
-                      </span>
-                    </p>
-                  </div>
-                  <div className="pt-2">
-                    <button
-                      type="button"
-                      onClick={onOpenDemoMenu}
-                      className="px-6 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs uppercase tracking-wider cursor-pointer transition-all"
-                    >
-                      Explorar Cardápio Agora
-                    </button>
-                  </div>
-                </div>
-
-                <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-5 items-center">
-                  <div className="rounded-2xl overflow-hidden border border-white/10 aspect-[4/3] bg-slate-900">
-                    <img
-                      src={mobileOrderingImg}
-                      alt="Cliente pedindo pelo celular em bistrô iluminado"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-
-                  <div className="bg-[#090B11] rounded-2xl p-5 text-white w-full space-y-4 border border-white/10 shadow-xl">
-                    <div className="flex items-center justify-between pb-3 border-b border-white/10">
-                      <div className="flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-lg bg-amber-400 text-slate-950 flex items-center justify-center">
-                          <ForkKnifeIcon className="w-3.5 h-3.5" />
-                        </div>
-                        <span className="font-semibold text-xs">Maison Bistro</span>
-                      </div>
-                      <span className="text-[10px] text-emerald-400 font-semibold">Aberto Agora</span>
-                    </div>
-
-                    <div className="p-3 rounded-xl bg-[#121622] border border-white/10 space-y-2">
-                      <div className="flex justify-between items-start gap-2">
-                        <div>
-                          <h5 className="font-semibold text-xs text-white">Burger Trufado Supreme</h5>
-                          <p className="text-[10px] text-slate-400">
-                            Brioche artesanal, blend 180g, emmental e aioli trufado
-                          </p>
-                        </div>
-                        <span className="font-bold text-amber-400 text-xs tabular-nums shrink-0">R$ 36,00</span>
-                      </div>
-                      <div className="text-[10px] text-slate-300 pt-2 border-t border-white/10 flex justify-between items-center">
-                        <span>Bacon Crispy (+R$ 5,00)</span>
-                        <span className="px-2 py-1 bg-amber-400 text-slate-950 font-bold rounded-md">+ Adicionar</span>
-                      </div>
-                    </div>
-
-                    <div className="p-3 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 text-slate-950 flex items-center justify-between font-bold text-xs">
-                      <span>Sacola (1 item)</span>
-                      <span className="tabular-nums">R$ 41,00</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {activeShowcaseTab === 'whatsapp' && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-                <div className="lg:col-span-5 space-y-5">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-emerald-400 block">
-                    Organização Comercial
-                  </span>
-                  <h3 className="font-serif text-xl sm:text-2xl font-bold text-white leading-snug">
-                    Comanda estruturada e impecável no seu WhatsApp
-                  </h3>
-                  <p className="text-sm text-slate-300 leading-relaxed">
-                    Sem áudios longos nem pedidos incompletos. Cada compra chega formatada com nome, endereço, itens, adicionais e pagamento.
-                  </p>
-                  <div className="space-y-3 text-xs text-slate-300">
-                    <p className="flex items-center gap-2.5">
-                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>Dados completos do cliente e telefone verificados.</span>
-                    </p>
-                    <p className="flex items-center gap-2.5">
-                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>Endereço com bairro, número e ponto de referência.</span>
-                    </p>
-                    <p className="flex items-center gap-2.5">
-                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>Troco e método de pagamento destacados com clareza.</span>
-                    </p>
-                  </div>
-                </div>
-
-                <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-5 items-center">
-                  <div className="rounded-2xl overflow-hidden border border-white/10 aspect-[4/3] bg-slate-900">
-                    <img
-                      src={mobileOrderingImg}
-                      alt="Pedido digital enviado direto ao WhatsApp"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-
-                  <div className="bg-[#0B141A] rounded-2xl p-4 text-slate-100 border border-white/10 w-full shadow-xl">
-                    <div className="bg-[#005C4B] text-white p-2.5 rounded-t-xl text-xs font-semibold flex items-center gap-2">
-                      <MessageCircle className="w-4 h-4" />
-                      <span>WhatsApp Comercial</span>
-                    </div>
-
-                    <div className="bg-[#202C33] p-3.5 rounded-b-xl text-[11px] space-y-1 font-mono mt-1.5 leading-relaxed text-slate-200">
-                      <p className="font-bold text-emerald-400">*NOVO PEDIDO CONFIRMADO*</p>
-                      <p className="text-slate-500">------------------------</p>
-                      <p>*Cliente:* Cliente Exemplo</p>
-                      <p>*Telefone:* (11) 90000-0000</p>
-                      <p>*Modalidade:* Delivery</p>
-                      <p>*Endereço:* Av. Central, 1000</p>
-                      <p className="text-slate-500">------------------------</p>
-                      <p>2x Pizza Margherita (R$ 88,00)</p>
-                      <p className="text-[10px] text-amber-300 pl-2">+ Borda Catupiry (R$ 12,00)</p>
-                      <p className="text-slate-500">------------------------</p>
-                      <p>Frete: R$ 8,00</p>
-                      <p className="font-bold text-emerald-400 text-xs tabular-nums">*TOTAL: R$ 108,00*</p>
-                      <p>*Pagamento:* Pix Antecipado</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {activeShowcaseTab === 'kitchen' && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-                <div className="lg:col-span-5 space-y-5">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-sky-400 block">
-                    Produção & Expedição
-                  </span>
-                  <h3 className="font-serif text-xl sm:text-2xl font-bold text-white leading-snug">
-                    Impressão térmica dedicada com apenas um clique
-                  </h3>
-                  <p className="text-sm text-slate-300 leading-relaxed">
-                    Compatível com impressoras térmicas 58mm e 80mm para agilizar a praça quente, bar e expedição do salão.
-                  </p>
-                  <div className="space-y-3 text-xs text-slate-300">
-                    <p className="flex items-center gap-2.5">
-                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>Número da comanda em destaque para zero erros.</span>
-                    </p>
-                    <p className="flex items-center gap-2.5">
-                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>Status ao vivo para o cliente acompanhar o preparo.</span>
-                    </p>
-                    <p className="flex items-center gap-2.5">
-                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>Alerta sonoro imediato a cada novo pedido recebido.</span>
-                    </p>
-                  </div>
-                </div>
-
-                <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-5 items-center">
-                  <div className="rounded-2xl overflow-hidden border border-white/10 aspect-[4/3] bg-slate-900">
-                    <img
-                      src={kitchenPrinterImg}
-                      alt="Chef na cozinha finalizando prato com comanda impressa"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-
-                  <div className="bg-white rounded-2xl p-5 border border-dashed border-slate-400 font-mono text-[11px] text-slate-900 space-y-1.5 shadow-xl w-full select-text">
-                    <div className="text-center font-bold text-[10px] text-slate-600">
-                      ================================
-                      <br />
-                      CARDAPP · COZINHA
-                      <br />
-                      ================================
-                    </div>
-                    <div className="text-center py-2">
-                      <span className="text-xl font-black tracking-wider block text-slate-950 tabular-nums">
-                        PEDIDO #00142
-                      </span>
-                      <span className="text-[10px] bg-slate-950 text-white px-2 py-0.5 rounded font-bold uppercase">
-                        DELIVERY · SALÃO VIP
-                      </span>
-                    </div>
-                    <div className="text-center font-bold text-[10px] text-slate-600">
-                      --------------------------------
-                    </div>
-                    <div className="space-y-1 text-xs">
-                      <p className="font-bold">2x FILÉ MIGNON AO MOLHO</p>
-                      <p className="text-[10px] text-slate-600 pl-2">- Ponto: Ao Ponto</p>
-                      <p className="text-[10px] text-slate-600 pl-2">- Guarnição: Risoto</p>
-                      <p className="font-bold mt-1">1x VINHO TINTO RESERVA</p>
-                    </div>
-                    <div className="text-center font-bold text-[10px] text-slate-600 pt-1">
-                      --------------------------------
-                    </div>
-                    <div className="flex justify-between font-black text-xs tabular-nums">
-                      <span>TOTAL:</span>
-                      <span>R$ 168,00</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {activeShowcaseTab === 'tables' && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-                <div className="lg:col-span-5 space-y-5">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-amber-400 block">
-                    Atendimento no Salão
-                  </span>
-                  <h3 className="font-serif text-xl sm:text-2xl font-bold text-white leading-snug">
-                    Plaquinhas QR Code exclusivas para cada mesa
-                  </h3>
-                  <p className="text-sm text-slate-300 leading-relaxed">
-                    Gere displays de mesa personalizados para impressão imediata. O cliente aponta a câmera e o sistema já identifica o número da mesa.
-                  </p>
-                  <div className="space-y-3 text-xs text-slate-300">
-                    <p className="flex items-center gap-2.5">
-                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>Atualize preços e disponibilidade na hora sem reimprimir nada.</span>
-                    </p>
-                    <p className="flex items-center gap-2.5">
-                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>Maior giro de mesas e aumento no ticket médio de bebidas.</span>
-                    </p>
-                    <p className="flex items-center gap-2.5">
-                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>Design refinado pronto para impressão em alta definição.</span>
-                    </p>
-                  </div>
-                </div>
-
-                <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-5 items-center">
-                  <div className="rounded-2xl overflow-hidden border border-white/10 aspect-[4/3] bg-slate-900">
-                    <img
-                      src={tableQrImg}
-                      alt="Display dourado com QR Code em mesa de restaurante"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-
-                  <div className="bg-[#090B11] text-white rounded-2xl p-6 text-center w-full shadow-xl border border-amber-400/40 space-y-3">
-                    <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-amber-400 block">
-                      CARDÁPIO DIGITAL DE MESA
-                    </span>
-                    <h4 className="font-serif text-2xl font-bold tracking-wide">MESA 12</h4>
-                    <div className="bg-white p-3.5 rounded-xl mx-auto w-36 h-36 flex items-center justify-center">
-                      <QrCode className="w-28 h-28 text-slate-950" />
-                    </div>
-                    <p className="text-[11px] text-slate-300">
-                      Aponte a câmera do celular e peça sem aguardar o garçom
-                    </p>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION: LUCRATIVIDADE & SIMULADOR */}
-      <section id="comparativo" className="py-20 max-w-6xl mx-auto px-4 sm:px-6">
-        <div className="text-center space-y-3 mb-12">
-          <span className="text-[11px] font-semibold uppercase text-amber-400 tracking-[0.26em] block">
-            Simulador de Rentabilidade
-          </span>
-          <h2 className="font-serif text-2xl sm:text-3xl md:text-4xl font-bold text-white tracking-tight">
-            Proteja a margem do seu restaurante todo mês
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-400 max-w-lg mx-auto">
-            Compare o custo de pagar 27% em comissões por venda versus manter seu próprio canal digital.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-          <div className="p-6 rounded-2xl bg-red-950/20 border border-red-500/25 space-y-4">
-            <span className="text-xs font-bold uppercase text-red-400 block tracking-wider">
-              Aplicativos Tradicionais (27% de Comissão)
-            </span>
-            <ul className="space-y-3 text-xs text-slate-300">
-              <li className="flex items-start gap-2.5">
-                <span className="text-red-400 font-bold">✕</span>
-                <span>Até 27% de cada prato vendido é retido em taxas de intermediação.</span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <span className="text-red-400 font-bold">✕</span>
-                <span>O dinheiro fica retido e só cai na conta semanas depois.</span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <span className="text-red-400 font-bold">✕</span>
-                <span>Seus clientes ficam expostos à concorrência na mesma vitrine.</span>
-              </li>
-            </ul>
-          </div>
-
-          <div className="p-6 rounded-2xl bg-emerald-950/20 border border-emerald-500/25 space-y-4">
-            <span className="text-xs font-bold uppercase text-emerald-400 block tracking-wider">
-              Canal Próprio CARDAPP
-            </span>
-            <ul className="space-y-3 text-xs text-slate-300">
-              <li className="flex items-start gap-2.5">
-                <Check className="w-4 h-4 text-emerald-400 shrink-0 stroke-[2.5]" />
-                <span>
-                  Zero comissão sobre pedidos. Mensalidade fixa a partir de{' '}
-                  <strong className="text-white tabular-nums">{formatCurrency(cardappCost)}</strong>.
-                </span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <Check className="w-4 h-4 text-emerald-400 shrink-0 stroke-[2.5]" />
-                <span>Recebimento direto na sua chave Pix ou maquininha no ato do pedido.</span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <Check className="w-4 h-4 text-emerald-400 shrink-0 stroke-[2.5]" />
-                <span>Sua marca no centro da experiência, sem distrações de concorrentes.</span>
-              </li>
-            </ul>
-          </div>
-        </div>
-
-        {/* Calculator */}
-        <div className="bg-[#0D1017] rounded-3xl border border-white/10 p-7 sm:p-10 shadow-2xl space-y-7">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-4">
-              <label className="text-sm sm:text-base font-semibold text-white">
-                Faturamento mensal estimado em pedidos:
-              </label>
-              <span className="text-xl sm:text-2xl font-bold text-amber-300 font-mono tabular-nums">
-                {formatCurrency(monthlySales)}
-              </span>
-            </div>
-
-            <input
-              type="range"
-              min="3000"
-              max="60000"
-              step="1000"
-              value={monthlySales}
-              onChange={(e) => setMonthlySales(Number(e.target.value))}
-              className="w-full h-2.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-amber-400"
-            />
-
-            <div className="flex justify-between text-xs font-medium text-slate-500 tabular-nums">
-              <span>R$ 3.000</span>
-              <span>R$ 20.000</span>
-              <span>R$ 40.000</span>
-              <span>R$ 60.000</span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-6 border-t border-white/10 text-center">
-            <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/20 space-y-1">
-              <span className="text-[10px] uppercase font-bold text-red-400 block tracking-wider">
-                Perda em Comissões (27%)
-              </span>
-              <span className="text-xl font-bold text-red-400 block tabular-nums">-{formatCurrency(appLoss)}</span>
-              <span className="text-[10px] text-slate-400">retido por aplicativos</span>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
-                Assinatura CARDAPP
-              </span>
-              <span className="text-xl font-bold text-white block tabular-nums">{formatCurrency(cardappCost)}</span>
-              <span className="text-[10px] text-slate-400">valor fixo mensal</span>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 space-y-1">
-              <span className="text-[10px] uppercase font-bold text-emerald-400 block tracking-wider">
-                Economia Direta no Caixa
-              </span>
-              <span className="text-xl font-bold text-emerald-400 block tabular-nums">
-                +{formatCurrency(savedAmount)}
-              </span>
-              <span className="text-[10px] text-emerald-300">lucro preservado por mês</span>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION: RECURSOS */}
-      <section id="recursos" className="py-20 bg-[#0A0D14] border-y border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6">
-          <div className="text-center space-y-3 mb-12">
-            <span className="text-[11px] font-semibold uppercase text-amber-400 tracking-[0.26em] block">
-              Recursos Operacionais
-            </span>
-            <h2 className="font-serif text-2xl sm:text-3xl md:text-4xl font-bold text-white tracking-tight">
-              Tudo o que sua operação exige no dia a dia
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="p-6 rounded-2xl bg-[#10141E] border border-white/10 space-y-3 hover:border-amber-400/35 transition-all">
-              <div className="w-10 h-10 rounded-xl bg-amber-400/10 text-amber-400 flex items-center justify-center">
-                <Utensils className="w-5 h-5" />
-              </div>
-              <h4 className="font-semibold text-base text-white">Gestão de Cardápio & Fotos</h4>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                Organize categorias, atualize preços instantaneamente e controle itens disponíveis em tempo real.
-              </p>
-            </div>
-
-            <div className="p-6 rounded-2xl bg-[#10141E] border border-white/10 space-y-3 hover:border-amber-400/35 transition-all">
-              <div className="w-10 h-10 rounded-xl bg-amber-400/10 text-amber-400 flex items-center justify-center">
-                <TrendingUp className="w-5 h-5" />
-              </div>
-              <h4 className="font-semibold text-base text-white">Adicionais & Combos</h4>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                Configure complementos, bordas, pontos da carne e promoções automáticas para elevar o ticket médio.
-              </p>
-            </div>
-
-            <div className="p-6 rounded-2xl bg-[#10141E] border border-white/10 space-y-3 hover:border-amber-400/35 transition-all">
-              <div className="w-10 h-10 rounded-xl bg-amber-400/10 text-amber-400 flex items-center justify-center">
-                <MapPin className="w-5 h-5" />
-              </div>
-              <h4 className="font-semibold text-base text-white">Taxas de Entrega por Bairro</h4>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                Defina valores exatos e prazos de entrega para cada região atendida pelo seu delivery.
-              </p>
-            </div>
-
-            <div className="p-6 rounded-2xl bg-[#10141E] border border-white/10 space-y-3 hover:border-amber-400/35 transition-all">
-              <div className="w-10 h-10 rounded-xl bg-amber-400/10 text-amber-400 flex items-center justify-center">
-                <Printer className="w-5 h-5" />
-              </div>
-              <h4 className="font-semibold text-base text-white">Impressão Térmica 58/80mm</h4>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                Comandas legíveis com numeração sequencial do dia em destaque para agilizar a cozinha.
-              </p>
-            </div>
-
-            <div className="p-6 rounded-2xl bg-[#10141E] border border-white/10 space-y-3 hover:border-amber-400/35 transition-all">
-              <div className="w-10 h-10 rounded-xl bg-amber-400/10 text-amber-400 flex items-center justify-center">
-                <QrCode className="w-5 h-5" />
-              </div>
-              <h4 className="font-semibold text-base text-white">QR Code de Salão</h4>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                Plaquinhas individuais por mesa prontas para imprimir e acelerar o atendimento presencial.
-              </p>
-            </div>
-
-            <div className="p-6 rounded-2xl bg-[#10141E] border border-white/10 space-y-3 hover:border-amber-400/35 transition-all">
-              <div className="w-10 h-10 rounded-xl bg-amber-400/10 text-amber-400 flex items-center justify-center">
-                <Receipt className="w-5 h-5" />
-              </div>
-              <h4 className="font-semibold text-base text-white">Relatório Financeiro Diário</h4>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                Acompanhe o faturamento consolidado do seu negócio e o histórico completo de pedidos.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION: PLANO MENSAL & CONVITE 5 DIAS GRÁTIS */}
-      <section id="planos" className="py-20 max-w-4xl mx-auto px-4 sm:px-6">
-        <div className="text-center space-y-3 mb-10">
-          <span className="text-[11px] font-semibold uppercase text-amber-400 tracking-[0.26em] block">
-            Plano Único Mensal
-          </span>
-          <h2 className="font-serif text-2xl sm:text-3xl md:text-4xl font-bold text-white tracking-tight">
-            Comece com 5 dias grátis e siga no plano mensal
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-300 max-w-2xl mx-auto leading-relaxed">
-            Não deixe para amanhã as vendas que você pode fazer hoje: crie sua conta gratuitamente,
-            personalize sua loja em minutos e{' '}
-            <strong className="text-amber-300">
-              sinta o resultado real por 5 dias sem pagar nada
-            </strong>
-            .
-          </p>
-        </div>
-
-        {/* Single Monthly Plan Card synced with SuperAdmin */}
-        {(() => {
-          const activeMonthlyPlan: SubscriptionPlan = mensalPlan || {
-            id: 'plan_mensal_padrao',
-            period: 'mensal',
-            name: 'Plano Mensal',
-            durationDays: 30,
-            price: 29.99,
-            description: 'Acesso completo ao cardápio digital, pedidos no WhatsApp e painel administrativo.',
-            isActive: true,
-            createdAt: '2026-01-01T00:00:00.000Z',
-            createdBy: 'Sistema',
-          };
-          return (
-            <div className="max-w-2xl mx-auto rounded-3xl p-8 sm:p-10 bg-gradient-to-b from-[#171C28] to-[#0E121A] border-2 border-amber-400/50 shadow-2xl shadow-amber-500/10 relative overflow-hidden space-y-8">
-              <div className="absolute top-0 right-0 bg-amber-400 text-slate-950 font-bold text-[10px] uppercase px-5 py-1.5 rounded-bl-xl tracking-wider flex items-center gap-1.5">
-                <Crown className="w-3.5 h-3.5" />
-                <span>Plano Mensal · 0% Comissão</span>
-              </div>
-
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6 pb-6 border-b border-white/10 pt-2">
-                <div>
-                  <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-amber-400 block">
-                    {activeMonthlyPlan.durationDays} dias de licença
-                  </span>
-                  <h3 className="font-serif text-2xl sm:text-3xl font-bold text-white mt-1">
-                    {activeMonthlyPlan.name}
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-1.5 max-w-sm leading-relaxed">
-                    {activeMonthlyPlan.description ||
-                      'Acesso completo ao cardápio digital, pedidos no WhatsApp e painel administrativo.'}
-                  </p>
-                </div>
-
-                <div className="text-left sm:text-right shrink-0">
-                  <div className="flex items-baseline sm:justify-end gap-1.5">
-                    <span className="text-3xl sm:text-4xl font-bold text-white font-mono tabular-nums">
-                      {formatCurrency(activeMonthlyPlan.price)}
-                    </span>
-                    <span className="text-xs text-slate-400">/mês</span>
-                  </div>
-                  <span className="text-[11px] font-semibold text-emerald-400 block mt-1">
-                    5 dias grátis no cadastro + 0% comissão
-                  </span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs text-slate-300">
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Pedidos ilimitados sem taxa por venda</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Comandas estruturadas no WhatsApp</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Impressão térmica 58mm e 80mm</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Link oficial e QR Code exclusivo para mesas</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Frete automático por bairro</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Recebimento direto no Pix sem retenção</span>
-                </div>
-              </div>
-
-              <div className="pt-2">
-                <button
-                  type="button"
-                  onClick={() => handleAcquirePlan(activeMonthlyPlan)}
-                  className="w-full py-4 rounded-xl font-bold text-xs sm:text-sm uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer bg-gradient-to-r from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-slate-950 shadow-lg shadow-amber-500/20"
-                >
-                  <span>Testar 5 Dias Grátis & Adquirir Plano Mensal</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          );
-        })()}
-
-        <div className="mt-8 p-4 rounded-2xl bg-[#0D1017] border border-white/10 text-xs text-slate-300 flex items-start gap-3 max-w-2xl mx-auto">
-          <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-          <p className="leading-relaxed">
-            <strong className="text-white">Transparência na Renovação:</strong> Você inicia com 5 dias grátis completos e, após o período de testes, ativa o plano mensal diretamente no painel da sua loja sem cobranças automáticas indesejadas.
-          </p>
-        </div>
-      </section>
-
-      {/* SECTION: FAQ */}
-      <section id="faq" className="py-20 bg-[#0A0D14] border-t border-white/10">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6">
-          <div className="text-center space-y-2 mb-10">
-            <span className="text-[11px] font-semibold uppercase text-amber-400 tracking-[0.26em] block">
-              Dúvidas Frequentes
-            </span>
-            <h2 className="font-serif text-2xl sm:text-3xl font-bold text-white tracking-tight">
-              Tudo esclarecido antes de começar
-            </h2>
-          </div>
-
-          <div className="space-y-3">
-            {faqs.map((faq, idx) => {
-              const isOpen = openFaq === idx;
-              return (
-                <div
-                  key={idx}
-                  className="bg-[#10141E] rounded-2xl border border-white/10 overflow-hidden"
-                >
+                <div className="pt-2 border-t border-amber-200 flex flex-col sm:flex-row gap-2.5">
                   <button
                     type="button"
-                    onClick={() => setOpenFaq(isOpen ? null : idx)}
-                    className="w-full p-5 text-left flex items-center justify-between gap-4 font-semibold text-xs sm:text-sm text-white cursor-pointer hover:bg-white/[0.02] transition-colors"
+                    onClick={handleOpenWhatsappSupport}
+                    className="flex-1 py-2.5 px-4 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-slate-950 font-semibold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    <span>{faq.q}</span>
-                    {isOpen ? (
-                      <ChevronUp className="w-4 h-4 text-amber-400 shrink-0" />
-                    ) : (
-                      <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
-                    )}
+                    <MessageCircle className="w-4 h-4 text-amber-700" />
+                    <span>Falar no WhatsApp</span>
                   </button>
 
-                  {isOpen && (
-                    <div className="px-5 pb-5 text-xs text-slate-300 leading-relaxed border-t border-white/10 pt-4">
-                      {faq.a}
-                    </div>
-                  )}
+                  <button
+                    type="button"
+                    onClick={onOpenDemoMenu}
+                    className="py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-900 font-semibold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <ForkKnifeIcon className="w-4 h-4 text-amber-600" />
+                    <span>Cardápio Demo</span>
+                  </button>
                 </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* FINAL MOTIVATIONAL CTA BANNER */}
-      <section className="py-16 bg-[#06070A] border-t border-white/10">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6">
-          <div className="p-8 sm:p-10 rounded-3xl bg-gradient-to-r from-[#151A26] via-[#111520] to-[#0D1017] border border-amber-400/30 text-white flex flex-col md:flex-row items-center justify-between gap-6 shadow-2xl">
-            <div className="space-y-2 text-center md:text-left">
-              <span className="text-[10px] uppercase font-semibold text-amber-400 tracking-[0.22em] block">
-                Comece Hoje Mesmo · 5 Dias Grátis
-              </span>
-              <h3 className="font-serif text-xl sm:text-2xl font-bold">
-                Pronto para testar sua loja por 5 dias grátis?
-              </h3>
-              <p className="text-xs text-slate-300 max-w-xl leading-relaxed">
-                Nossa equipe da SF TECNOLOGIA também oferece suporte direto pelo WhatsApp para ajudar você a publicar seu cardápio hoje.
-              </p>
-            </div>
-
-            <div className="flex flex-col sm:flex-row items-center gap-3 shrink-0">
-              {onOpenRegister && (
-                <button
-                  type="button"
-                  onClick={onOpenRegister}
-                  className="px-6 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs uppercase tracking-wider cursor-pointer transition-all flex items-center gap-2 shadow-lg shadow-amber-500/20 whitespace-nowrap"
-                >
-                  <Store className="w-4 h-4" />
-                  <span>Criar Loja Grátis</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => handleOpenWhatsapp()}
-                className="px-6 py-3.5 rounded-xl bg-white/10 hover:bg-white/15 text-white border border-white/15 font-semibold text-xs uppercase tracking-wider cursor-pointer transition-all flex items-center gap-2 whitespace-nowrap"
-              >
-                <MessageCircle className="w-4 h-4 text-emerald-400" />
-                <span>Falar no WhatsApp</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* FOOTER */}
-      <footer className="bg-[#050609] text-slate-400 py-12 border-t border-white/10 text-xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-6 text-center sm:text-left">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg bg-amber-400 text-slate-950 flex items-center justify-center">
-                <ForkKnifeIcon className="w-4 h-4 stroke-[2.5]" />
               </div>
-              <span className="font-serif font-bold text-base text-white tracking-wide">
-                CARDAPP
-              </span>
             </div>
+          </section>
 
-            <div className="flex flex-wrap items-center justify-center gap-6 text-xs font-medium tracking-wide">
-              <a href="#como-funciona" className="hover:text-white transition-colors">
-                Como Funciona
-              </a>
-              <a href="#telas" className="hover:text-white transition-colors">
-                Experiência
-              </a>
-              <a href="#comparativo" className="hover:text-white transition-colors">
-                Lucratividade
-              </a>
-              <a href="#planos" className="hover:text-white transition-colors">
-                Planos
-              </a>
-              <a href="#faq" className="hover:text-white transition-colors">
-                FAQ
-              </a>
+          {/* COLUNA DIREITA: FORMULÁRIO 2 EM 2 COM BOTÃO PROSSEGUIR */}
+          <section ref={formPanelRef} className="lg:col-span-7">
+            <div className="bg-white rounded-2xl border-2 border-amber-400 shadow-xs overflow-hidden">
+              {/* Cabeçalho Amarelo do Formulário com Abas */}
+              <div className="bg-amber-400 px-5 py-3.5 text-slate-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base sm:text-lg font-bold font-display tracking-tight text-slate-950">
+                    {panelMode === 'register'
+                      ? 'Preencha os dados para abrir sua loja'
+                      : panelMode === 'login'
+                      ? 'Acessar Minha Conta'
+                      : 'Recuperar Acesso'}
+                  </h2>
+                  <p className="text-xs font-medium text-slate-900 mt-0.5">
+                    {panelMode === 'register'
+                      ? 'Preencha 2 informações por vez e clique em Prosseguir'
+                      : panelMode === 'login'
+                      ? 'Entre com o usuário e senha da sua loja'
+                      : 'Confirme os dados da loja para criar uma nova senha'}
+                  </p>
+                </div>
+
+                <div className="flex p-1 bg-amber-300/80 rounded-xl border border-amber-500/40 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPanelMode('register');
+                      setRegError('');
+                      setLoginError('');
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      panelMode === 'register'
+                        ? 'bg-white text-slate-950 shadow-xs'
+                        : 'text-slate-900 hover:text-slate-950'
+                    }`}
+                  >
+                    Criar Loja
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPanelMode('login');
+                      setRegError('');
+                      setLoginError('');
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      panelMode === 'login' || panelMode === 'recover'
+                        ? 'bg-white text-slate-950 shadow-xs'
+                        : 'text-slate-900 hover:text-slate-950'
+                    }`}
+                  >
+                    Já Tenho Conta
+                  </button>
+                </div>
+              </div>
+
+              {/* CORPO DO FORMULÁRIO EM FUNDO BRANCO LEGÍVEL */}
+              <div className="p-5 sm:p-6 bg-white">
+                {/* MODO 1: CADASTRO DE 2 EM 2 */}
+                {panelMode === 'register' && (
+                  <form onSubmit={handleRegisterSubmit} className="space-y-5">
+                    {/* Indicador de Etapas (4 etapas, 2 campos cada) */}
+                    <div className="space-y-2 pb-1">
+                      <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                        <span className="text-amber-800 font-bold">
+                          Etapa {regStep} de 4
+                        </span>
+                        <span className="text-slate-600">
+                          {regStep === 1 && 'Seu nome e nome da loja'}
+                          {regStep === 2 && 'Endereço e foto da loja'}
+                          {regStep === 3 && 'WhatsApp e e-mail oficial'}
+                          {regStep === 4 && 'Usuário e senha (8 caracteres)'}
+                        </span>
+                      </div>
+                      <div className="w-full h-2 bg-amber-100 rounded-full overflow-hidden border border-amber-200">
+                        <div
+                          className="h-full bg-amber-400 transition-all duration-300 rounded-full"
+                          style={{ width: `${(regStep / 4) * 100}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {regError && (
+                      <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs sm:text-sm font-semibold flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                        <span>{regError}</span>
+                      </div>
+                    )}
+
+                    {/* ETAPA 1 DE 4: SEU NOME + NOME DA LOJA */}
+                    {regStep === 1 && (
+                      <div className="space-y-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div className="space-y-1.5">
+                            <label className="block text-xs font-semibold text-slate-900">
+                              1. Seu Nome Completo *
+                            </label>
+                            <div className="relative">
+                              <User className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                              <input
+                                type="text"
+                                required
+                                autoFocus
+                                value={regName}
+                                onChange={(e) => {
+                                  setRegName(e.target.value);
+                                  setRegError('');
+                                }}
+                                placeholder="Ex: Maria da Silva"
+                                className="w-full pl-10 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-medium text-slate-950 placeholder:text-slate-400 focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-200"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label className="block text-xs font-semibold text-slate-900">
+                              2. Nome da Loja / Estabelecimento *
+                            </label>
+                            <div className="relative">
+                              <Store className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                              <input
+                                type="text"
+                                required
+                                value={regStoreName}
+                                onChange={(e) => {
+                                  setRegStoreName(e.target.value);
+                                  setRegError('');
+                                }}
+                                placeholder="Ex: Pizzaria Bella Massa"
+                                className="w-full pl-10 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-medium text-slate-950 placeholder:text-slate-400 focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-200"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Prévia do Link da Loja */}
+                        <div className="px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs">
+                          <span className="font-semibold text-slate-800 shrink-0">
+                            Link exclusivo da sua loja:
+                          </span>
+                          <span className="font-mono font-semibold text-slate-950 truncate">
+                            {typeof window !== 'undefined' && window.location?.host
+                              ? `${window.location.host}/${previewSlug}`
+                              : `/${previewSlug}`}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* ETAPA 2 DE 4: ENDEREÇO DA LOJA + FOTO DE PERFIL / LOGOMARCA */}
+                    {regStep === 2 && (
+                      <div className="space-y-4">
+                        <div className="space-y-1.5">
+                          <label className="block text-xs font-semibold text-slate-900">
+                            3. Endereço Completo da Loja *
+                          </label>
+                          <div className="relative">
+                            <MapPin className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              type="text"
+                              required
+                              autoFocus
+                              value={regAddress}
+                              onChange={(e) => {
+                                setRegAddress(e.target.value);
+                                setRegError('');
+                              }}
+                              placeholder="Rua, número, bairro e cidade"
+                              className="w-full pl-10 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-medium text-slate-950 placeholder:text-slate-400 focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-200"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="block text-xs font-semibold text-slate-900">
+                            4. Foto de Perfil / Logomarca da Loja *
+                          </label>
+                          <div className="p-3.5 rounded-xl border border-dashed border-amber-400 bg-amber-50/60 flex flex-col sm:flex-row items-center justify-between gap-3">
+                            <div className="flex items-center gap-3">
+                              {regLogoBase64 ? (
+                                <img
+                                  src={regLogoBase64}
+                                  alt="Prévia da logo da loja"
+                                  className="w-12 h-12 rounded-full object-cover border-2 border-amber-400 bg-white shrink-0"
+                                />
+                              ) : (
+                                <div className="w-12 h-12 rounded-full bg-white border border-amber-300 text-amber-700 flex items-center justify-center shrink-0">
+                                  {isUploadingLogo ? (
+                                    <Loader2 className="w-5 h-5 animate-spin" />
+                                  ) : (
+                                    <ImageIcon className="w-5 h-5" />
+                                  )}
+                                </div>
+                              )}
+                              <div className="text-left">
+                                <span className="text-xs font-semibold text-slate-950 block">
+                                  {regLogoBase64
+                                    ? 'Logo carregada com sucesso'
+                                    : isUploadingLogo
+                                    ? 'Processando imagem...'
+                                    : 'Envie a foto da sua loja (PNG ou JPG)'}
+                                </span>
+                                <span className="text-xs text-slate-600 block">
+                                  Aparecerá no topo do seu cardápio digital
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <label className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs cursor-pointer flex items-center gap-1.5 transition-colors whitespace-nowrap">
+                                {regLogoBase64 ? (
+                                  <Camera className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Upload className="w-3.5 h-3.5" />
+                                )}
+                                <span>{regLogoBase64 ? 'Trocar Foto' : 'Escolher Foto'}</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  onChange={handleProfilePhotoChange}
+                                  className="hidden"
+                                />
+                              </label>
+                              {regLogoBase64 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setRegLogoBase64('')}
+                                  className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 hover:text-red-700 font-semibold text-xs cursor-pointer"
+                                >
+                                  Remover
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <details className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+                          <summary className="text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                            Informações opcionais (frase de destaque e Instagram)
+                          </summary>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3">
+                            <div className="space-y-1">
+                              <label className="block text-xs font-medium text-slate-700">
+                                Frase de Destaque
+                              </label>
+                              <div className="relative">
+                                <FileText className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                <input
+                                  type="text"
+                                  value={regTagline}
+                                  onChange={(e) => setRegTagline(e.target.value)}
+                                  placeholder="Ex: Sabor artesanal todo dia"
+                                  className="w-full pl-9 pr-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-amber-500"
+                                />
+                              </div>
+                            </div>
+                            <div className="space-y-1">
+                              <label className="block text-xs font-medium text-slate-700">
+                                Instagram
+                              </label>
+                              <div className="relative">
+                                <Instagram className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                <input
+                                  type="text"
+                                  value={regInstagram}
+                                  onChange={(e) => setRegInstagram(e.target.value)}
+                                  placeholder="@sualoja"
+                                  className="w-full pl-9 pr-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-amber-500"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        </details>
+                      </div>
+                    )}
+
+                    {/* ETAPA 3 DE 4: WHATSAPP + E-MAIL OFICIAL */}
+                    {regStep === 3 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="space-y-1.5">
+                          <label className="block text-xs font-semibold text-slate-900">
+                            5. WhatsApp da Loja (com DDD) *
+                          </label>
+                          <div className="relative">
+                            <Phone className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              type="tel"
+                              inputMode="tel"
+                              maxLength={15}
+                              required
+                              autoFocus
+                              value={regPhone}
+                              onChange={(e) => {
+                                setRegPhone(formatBrazilPhoneInput(e.target.value));
+                                setRegError('');
+                              }}
+                              placeholder="(00) 00000-0000"
+                              className="w-full pl-10 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-medium text-slate-950 placeholder:text-slate-400 focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-200"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="block text-xs font-semibold text-slate-900">
+                            6. E-mail Oficial *
+                          </label>
+                          <div className="relative">
+                            <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              type="email"
+                              required
+                              value={regEmail}
+                              onChange={(e) => {
+                                const nextVal = e.target.value;
+                                setRegEmail(nextVal);
+                                setRegError('');
+                                const check = emailVerificationService.validateEmail(
+                                  nextVal.trim().toLowerCase()
+                                );
+                                setEmailSuggestion(check.suggestion || null);
+                              }}
+                              placeholder="seunome@gmail.com"
+                              className="w-full pl-10 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-medium text-slate-950 placeholder:text-slate-400 focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-200"
+                            />
+                          </div>
+                          {emailSuggestion &&
+                            emailSuggestion !== regEmail.trim().toLowerCase() && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRegEmail(emailSuggestion);
+                                  setEmailSuggestion(null);
+                                }}
+                                className="text-xs font-semibold text-amber-900 underline cursor-pointer mt-1 block"
+                              >
+                                Você quis dizer {emailSuggestion}? Toque para corrigir
+                              </button>
+                            )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* ETAPA 4 DE 4: USUÁRIO (8 CARACTERES) + SENHA (8 CARACTERES) */}
+                    {regStep === 4 && (
+                      <div className="space-y-4">
+                        <p className="text-xs text-slate-700 leading-relaxed bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
+                          Para sua segurança, tanto o <strong>nome de usuário</strong> quanto a{' '}
+                          <strong>senha</strong> devem ter exatamente <strong>8 caracteres</strong>{' '}
+                          (letra maiúscula, minúscula, número e caractere especial).
+                        </p>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          {/* Usuário */}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <label className="block text-xs font-semibold text-slate-900">
+                                7. Usuário (8 caracteres) *
+                              </label>
+                              <span
+                                className={`text-xs font-bold tabular-nums ${
+                                  usernameSecurity.isValid ? 'text-emerald-700' : 'text-slate-700'
+                                }`}
+                              >
+                                {regUsername.length}/8
+                              </span>
+                            </div>
+                            <div className="relative">
+                              <User className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                              <input
+                                type="text"
+                                required
+                                autoFocus
+                                minLength={8}
+                                maxLength={8}
+                                value={regUsername}
+                                onChange={(e) => {
+                                  setRegUsername(e.target.value.slice(0, 8));
+                                  setRegError('');
+                                }}
+                                placeholder="Ex: Ana_12#@"
+                                className={`w-full pl-10 pr-3 py-2.5 bg-white border rounded-xl text-sm font-mono font-semibold text-slate-950 placeholder:text-slate-400 focus:outline-none ${
+                                  usernameHasAccents
+                                    ? 'border-red-500 bg-red-50'
+                                    : usernameSecurity.isValid
+                                    ? 'border-emerald-500'
+                                    : 'border-slate-300 focus:border-amber-500'
+                                }`}
+                              />
+                            </div>
+                            {usernameHasAccents && (
+                              <p className="text-xs font-semibold text-red-700 flex items-center gap-1">
+                                <ShieldAlert className="w-3.5 h-3.5" />
+                                <span>Sem acentos ou cedilhas</span>
+                              </p>
+                            )}
+                            <CredentialSecurityChecklist
+                              value={regUsername}
+                              fieldType="username"
+                              onQuickInsertChar={(char) =>
+                                setRegUsername((prev) =>
+                                  prev.length < 8 ? prev + char : prev
+                                )
+                              }
+                            />
+                          </div>
+
+                          {/* Senha */}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <label className="block text-xs font-semibold text-slate-900">
+                                8. Senha (8 caracteres) *
+                              </label>
+                              <span
+                                className={`text-xs font-bold tabular-nums ${
+                                  passwordSecurity.isValid ? 'text-emerald-700' : 'text-slate-700'
+                                }`}
+                              >
+                                {regPassword.length}/8
+                              </span>
+                            </div>
+                            <div className="relative">
+                              <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                              <input
+                                type={showRegPassword ? 'text' : 'password'}
+                                required
+                                minLength={8}
+                                maxLength={8}
+                                value={regPassword}
+                                onChange={(e) => {
+                                  setRegPassword(e.target.value.slice(0, 8));
+                                  setRegError('');
+                                }}
+                                placeholder="Ex: Cd2026@#"
+                                className={`w-full pl-10 pr-10 py-2.5 bg-white border rounded-xl text-sm font-mono font-semibold text-slate-950 placeholder:text-slate-400 focus:outline-none ${
+                                  passwordHasAccents
+                                    ? 'border-red-500 bg-red-50'
+                                    : passwordSecurity.isValid
+                                    ? 'border-emerald-500'
+                                    : 'border-slate-300 focus:border-amber-500'
+                                }`}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setShowRegPassword((s) => !s)}
+                                tabIndex={-1}
+                                className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-500 hover:text-slate-800 cursor-pointer"
+                              >
+                                {showRegPassword ? (
+                                  <EyeOff className="w-4 h-4" />
+                                ) : (
+                                  <Eye className="w-4 h-4" />
+                                )}
+                              </button>
+                            </div>
+                            {passwordHasAccents && (
+                              <p className="text-xs font-semibold text-red-700 flex items-center gap-1">
+                                <ShieldAlert className="w-3.5 h-3.5" />
+                                <span>Sem acentos ou cedilhas</span>
+                              </p>
+                            )}
+                            <CredentialSecurityChecklist
+                              value={regPassword}
+                              fieldType="password"
+                              onQuickInsertChar={(char) =>
+                                setRegPassword((prev) =>
+                                  prev.length < 8 ? prev + char : prev
+                                )
+                              }
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* BOTÕES DE NAVEGAÇÃO (VOLTAR + PROSSEGUIR) */}
+                    <div className="flex items-center gap-2.5 pt-2">
+                      {regStep > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRegError('');
+                            setRegStep((prev) => (prev - 1) as 1 | 2 | 3 | 4);
+                            scrollFormTop();
+                          }}
+                          className="px-4 py-3 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-800 font-semibold text-sm flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        >
+                          <ArrowLeft className="w-4 h-4" />
+                          <span>Voltar</span>
+                        </button>
+                      )}
+
+                      {regStep < 4 ? (
+                        <button
+                          type="button"
+                          onClick={handleNextRegStep}
+                          disabled={regStep === 2 && isUploadingLogo}
+                          className="flex-1 py-3 px-5 rounded-xl bg-amber-400 hover:bg-amber-500 active:scale-99 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                        >
+                          <span>Prosseguir</span>
+                          <ArrowRight className="w-4 h-4 stroke-[2.5]" />
+                        </button>
+                      ) : (
+                        <button
+                          type="submit"
+                          disabled={isSubmittingReg || isUploadingLogo}
+                          className="flex-1 py-3 px-5 rounded-xl bg-amber-400 hover:bg-amber-500 active:scale-99 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                        >
+                          <CheckCircle2 className="w-4 h-4 stroke-[2.5]" />
+                          <span>
+                            {isSubmittingReg
+                              ? 'Criando sua loja...'
+                              : 'Prosseguir e Criar Minha Loja'}
+                          </span>
+                          <ArrowRight className="w-4 h-4 stroke-[2.5]" />
+                        </button>
+                      )}
+                    </div>
+                  </form>
+                )}
+
+                {/* MODO 2: LOGIN */}
+                {panelMode === 'login' && (
+                  <form onSubmit={handleLoginSubmit} className="space-y-4">
+                    {loginError && (
+                      <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs font-bold flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <span>{loginError}</span>
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-bold text-slate-900">
+                        Usuário ou E-mail *
+                      </label>
+                      <div className="relative">
+                        <User className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          required
+                          value={loginUsername}
+                          onChange={(e) => setLoginUsername(e.target.value)}
+                          placeholder="Digite seu usuário cadastrado"
+                          autoComplete="username"
+                          className="w-full pl-10 pr-3 py-3 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-950 focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-200"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="block text-xs font-bold text-slate-900">
+                          Senha *
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPanelMode('recover');
+                            setRecoverStep(1);
+                            setRecoverError('');
+                            setRecoverSuccess('');
+                          }}
+                          className="text-xs font-bold text-amber-800 hover:text-slate-950 underline cursor-pointer"
+                        >
+                          Esqueci a senha
+                        </button>
+                      </div>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type={showLoginPassword ? 'text' : 'password'}
+                          required
+                          value={loginPassword}
+                          onChange={(e) => setLoginPassword(e.target.value)}
+                          placeholder="Digite sua senha de acesso"
+                          autoComplete="current-password"
+                          className="w-full pl-10 pr-10 py-3 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-950 focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-200"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowLoginPassword((s) => !s)}
+                          tabIndex={-1}
+                          className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-500 hover:text-slate-800 cursor-pointer"
+                        >
+                          {showLoginPassword ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={isLoginLoading}
+                      className="w-full py-3.5 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-sm flex items-center justify-center gap-2 transition-colors shadow-sm cursor-pointer disabled:opacity-60"
+                    >
+                      <span>{isLoginLoading ? 'Autenticando...' : 'Entrar no Sistema'}</span>
+                      <ArrowRight className="w-4 h-4 stroke-[2.5]" />
+                    </button>
+                  </form>
+                )}
+
+                {/* MODO 3: RECUPERAÇÃO DE SENHA */}
+                {panelMode === 'recover' && (
+                  <div className="space-y-4">
+                    {recoverError && (
+                      <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs font-bold flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <span>{recoverError}</span>
+                      </div>
+                    )}
+                    {recoverSuccess && (
+                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-slate-900 text-xs font-bold flex items-center gap-2">
+                        <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0" />
+                        <span>{recoverSuccess}</span>
+                      </div>
+                    )}
+
+                    {recoverStep === 1 && (
+                      <form onSubmit={handleIdentifyAccountForRecovery} className="space-y-3.5">
+                        <div className="space-y-1">
+                          <label className="block text-xs font-bold text-slate-900">
+                            Usuário ou E-mail Cadastrado *
+                          </label>
+                          <div className="relative">
+                            <KeyRound className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              type="text"
+                              required
+                              value={recoverIdentifier}
+                              onChange={(e) => setRecoverIdentifier(e.target.value)}
+                              placeholder="Digite seu usuário ou e-mail"
+                              className="w-full pl-10 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-950 focus:outline-none focus:border-amber-500"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setPanelMode('login')}
+                            className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <ArrowLeft className="w-4 h-4" />
+                            <span>Voltar</span>
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={recoverLoading}
+                            className="flex-1 py-2.5 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs cursor-pointer"
+                          >
+                            {recoverLoading ? 'Buscando...' : 'Localizar Conta'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {recoverStep === 2 && (
+                      <form onSubmit={handleVerifyRecoveryConfirmation} className="space-y-3">
+                        <input
+                          type="text"
+                          required
+                          value={recoverStoreNameInput}
+                          onChange={(e) => setRecoverStoreNameInput(e.target.value)}
+                          placeholder="Nome exato da sua loja *"
+                          className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-950 focus:outline-none focus:border-amber-500"
+                        />
+                        <input
+                          type="text"
+                          required
+                          value={recoverUsernameInput}
+                          onChange={(e) => setRecoverUsernameInput(e.target.value)}
+                          placeholder="Seu usuário de login *"
+                          className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-950 focus:outline-none focus:border-amber-500"
+                        />
+                        <input
+                          type="text"
+                          required
+                          value={recoverOwnerNameInput}
+                          onChange={(e) => setRecoverOwnerNameInput(e.target.value)}
+                          placeholder="Seu nome completo *"
+                          className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-950 focus:outline-none focus:border-amber-500"
+                        />
+                        <input
+                          type="email"
+                          required
+                          value={recoverEmailInput}
+                          onChange={(e) => setRecoverEmailInput(e.target.value)}
+                          placeholder="Seu e-mail oficial *"
+                          className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-950 focus:outline-none focus:border-amber-500"
+                        />
+                        <input
+                          type="text"
+                          maxLength={4}
+                          value={recoverPhoneLast4Input}
+                          onChange={(e) =>
+                            setRecoverPhoneLast4Input(e.target.value.replace(/\D/g, '').slice(0, 4))
+                          }
+                          placeholder="4 últimos dígitos do WhatsApp *"
+                          className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-950 focus:outline-none focus:border-amber-500"
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setRecoverStep(1)}
+                            className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-800 font-bold text-xs cursor-pointer"
+                          >
+                            Voltar
+                          </button>
+                          <button
+                            type="submit"
+                            className="flex-1 py-2.5 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs cursor-pointer"
+                          >
+                            Confirmar Dados
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {recoverStep === 3 && (
+                      <form onSubmit={handleSaveNewPasswordDirect} className="space-y-3">
+                        <div className="relative">
+                          <input
+                            type={showRecoverNewPassword ? 'text' : 'password'}
+                            maxLength={8}
+                            required
+                            value={recoverNewPassword}
+                            onChange={(e) => setRecoverNewPassword(e.target.value.slice(0, 8))}
+                            placeholder="Nova senha (8 caracteres) *"
+                            className="w-full px-3.5 pr-10 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-mono font-bold text-slate-950 focus:outline-none focus:border-amber-500"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowRecoverNewPassword((s) => !s)}
+                            tabIndex={-1}
+                            className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-500"
+                          >
+                            {showRecoverNewPassword ? (
+                              <EyeOff className="w-4 h-4" />
+                            ) : (
+                              <Eye className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
+                        {recoverPasswordHasAccents && (
+                          <p className="text-xs font-bold text-red-700">
+                            Sem acentos ou cedilhas na senha.
+                          </p>
+                        )}
+                        <div className="relative">
+                          <input
+                            type={showRecoverRepeatPassword ? 'text' : 'password'}
+                            maxLength={8}
+                            required
+                            value={recoverRepeatPassword}
+                            onChange={(e) => setRecoverRepeatPassword(e.target.value.slice(0, 8))}
+                            placeholder="Repita a nova senha *"
+                            className="w-full px-3.5 pr-10 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-mono font-bold text-slate-950 focus:outline-none focus:border-amber-500"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowRecoverRepeatPassword((s) => !s)}
+                            tabIndex={-1}
+                            className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-500"
+                          >
+                            {showRecoverRepeatPassword ? (
+                              <EyeOff className="w-4 h-4" />
+                            ) : (
+                              <Eye className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
+                        <CredentialSecurityChecklist
+                          value={recoverNewPassword}
+                          fieldType="password"
+                          onQuickInsertChar={(char) =>
+                            setRecoverNewPassword((prev) =>
+                              prev.length < 8 ? prev + char : prev
+                            )
+                          }
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setRecoverStep(1)}
+                            className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-800 font-bold text-xs cursor-pointer"
+                          >
+                            Voltar
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={
+                              !recoverPasswordSecurity.isValid ||
+                              !passwordsMatch ||
+                              recoverLoading
+                            }
+                            className="flex-1 py-2.5 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs cursor-pointer disabled:opacity-50"
+                          >
+                            {recoverLoading ? 'Salvando...' : 'Salvar Nova Senha'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
+          </section>
+        </div>
+      </main>
 
-            {onOpenLogin && (
-              <button
-                type="button"
-                onClick={onOpenLogin}
-                className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-amber-300 border border-white/10 font-semibold text-xs cursor-pointer flex items-center gap-2"
-              >
-                <Lock className="w-3.5 h-3.5" />
-                <span>Painel do Lojista</span>
-              </button>
-            )}
-          </div>
-
-          <div className="pt-6 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-slate-500 text-center sm:text-left">
-            <p>
-              CARDAPP Digital · Desenvolvido por <strong className="text-slate-400">SF TECNOLOGIA</strong> · Todos os direitos reservados.
-            </p>
-            <button
-              type="button"
-              onClick={() => handleOpenWhatsapp()}
-              className="text-amber-400 hover:text-amber-300 font-semibold transition-colors cursor-pointer flex items-center gap-2"
-            >
-              <MessageCircle className="w-3.5 h-3.5" />
-              <span>Atendimento e Suporte Oficial</span>
-            </button>
-          </div>
+      {/* RODAPÉ DISCRETO */}
+      <footer className="py-5 px-4 border-t border-amber-200 bg-white text-center text-xs text-slate-600">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
+          <span className="font-bold text-slate-900">
+            Cardapp · Desenvolvido por SF Tecnologia
+          </span>
+          <span>© {new Date().getFullYear()} · Todos os direitos reservados</span>
         </div>
       </footer>
-
-      {/* WHATSAPP FLOATING BUTTON (No animate-ping dot) */}
-      <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end gap-2">
-        {whatsappNotice && (
-          <div className="max-w-xs p-3.5 rounded-2xl bg-slate-900 text-slate-100 border border-amber-400/50 shadow-2xl text-xs leading-relaxed flex items-start gap-2.5 animate-in fade-in">
-            <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-            <div className="space-y-2 flex-1">
-              <p>{whatsappNotice}</p>
-              {onOpenRegister && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWhatsappNotice(null);
-                    onOpenRegister();
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-bold text-[11px] uppercase tracking-wider cursor-pointer"
-                >
-                  Criar Loja Grátis
-                </button>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => setWhatsappNotice(null)}
-              className="text-slate-400 hover:text-white cursor-pointer text-xs font-bold"
-              aria-label="Fechar aviso"
-            >
-              ✕
-            </button>
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={() => handleOpenWhatsapp()}
-          className="flex items-center gap-2.5 px-4 py-3 bg-emerald-500 hover:bg-emerald-600 text-white rounded-full shadow-2xl transition-all duration-200 active:scale-95 cursor-pointer border border-white/20"
-          title="Falar diretamente no WhatsApp"
-        >
-          <MessageCircle className="w-5 h-5 fill-white" />
-          <span className="text-xs font-bold tracking-wide pr-0.5 hidden sm:inline-block uppercase">
-            Atendimento WhatsApp
-          </span>
-        </button>
-      </div>
     </div>
   );
 };

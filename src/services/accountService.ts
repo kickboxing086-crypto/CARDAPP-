@@ -9,6 +9,7 @@ import {
   ClientRegistrationFormData,
   UserAccessRequest,
   SubscriptionPlan,
+  LandingExplanationConfig,
   PlanPeriod,
   PlanTier,
   PaymentInvoice,
@@ -44,6 +45,7 @@ const SESSION_STORAGE_KEY = 'cardapp_current_session_v3';
 const SUPER_ADMIN_BACKUP_KEY = 'cardapp_super_admin_backup_v1';
 const REQUESTS_STORAGE_KEY = 'cardapp_access_requests_v1';
 const PLANS_STORAGE_KEY = 'cardapp_subscription_plans_v1';
+const LANDING_CONFIG_STORAGE_KEY = 'cardapp_landing_config_v1';
 const SUPPORT_WHATSAPP_STORAGE_KEY = 'cardapp_system_support_whatsapp_v1';
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -154,6 +156,25 @@ const DEFAULT_PLANS: SubscriptionPlan[] = [
   },
 ];
 
+export const DEFAULT_LANDING_CONFIG: LandingExplanationConfig = {
+  heroTag: 'Cardápio Digital Oficial · 0% de Comissão',
+  heroTitle: 'Abra sua loja agora e comece com 5 dias grátis',
+  heroSubtitle:
+    'Preencha os dados da sua loja ao lado de dois em dois para receber seu link exclusivo e vender pelo WhatsApp e balcão sem comissão por pedido.',
+  trialDays: 5,
+  monthlyCardLabel: 'Assinatura Mensal Transparente',
+  monthlySuffix: '/ mês após o teste',
+  monthlyExplanation:
+    'Você testa tudo grátis por 5 dias corridos. Não pedimos cartão de crédito no cadastro e você só paga quando decidir continuar.',
+  benefit1Title: '0% de comissão:',
+  benefit1Text: 'todo o valor das vendas vai direto para seu Pix, cartão ou dinheiro.',
+  benefit2Title: 'Pedidos ilimitados no WhatsApp:',
+  benefit2Text: 'comanda organizada com endereço, bairro, troco e impressão.',
+  benefit3Title: 'Link próprio e QR Code:',
+  benefit3Text: 'seu cliente pede direto pelo navegador sem baixar aplicativo.',
+  plansSectionTitle: 'Planos após os 5 dias grátis:',
+};
+
 const BOOTSTRAP_ADMIN_EMAIL = 'kickboxing086@gmail.com';
 const MASTER_ADMIN_HASH = 'cdp$sha256$01372b69ce4f125cd5c20f7a1aba364f';
 
@@ -180,6 +201,7 @@ class AccountService {
   private accounts: UserAccount[] = [MASTER_ADMIN];
   private accessRequests: UserAccessRequest[] = [];
   private subscriptionPlans: SubscriptionPlan[] = [...DEFAULT_PLANS];
+  private landingConfig: LandingExplanationConfig = { ...DEFAULT_LANDING_CONFIG };
   private currentSession: UserAccount | null = null;
   private originalAdminSession: UserAccount | null = null;
   private supportWhatsapp: string = '5584986113980';
@@ -573,6 +595,16 @@ class AccountService {
           } catch {}
         }
 
+        const storedLanding = localStorage.getItem(LANDING_CONFIG_STORAGE_KEY);
+        if (storedLanding) {
+          try {
+            const parsedLanding = JSON.parse(storedLanding);
+            if (parsedLanding && typeof parsedLanding === 'object') {
+              this.landingConfig = { ...DEFAULT_LANDING_CONFIG, ...parsedLanding };
+            }
+          } catch {}
+        }
+
         // Setup cross-tab / cross-window storage event listener
         window.addEventListener('storage', (e) => {
           if (e.key === ACCOUNTS_STORAGE_KEY && e.newValue) {
@@ -632,15 +664,52 @@ class AccountService {
   private savePlansToStorage() {
     try {
       localStorage.setItem(PLANS_STORAGE_KEY, JSON.stringify(this.subscriptionPlans));
-      setDoc(
-        doc(db, 'systemConfig', 'subscriptionPlans'),
-        { plans: this.subscriptionPlans, updatedAt: new Date().toISOString() },
-        { merge: true }
-      ).catch(() => {});
+      const nowIso = new Date().toISOString();
+      if (this.isFirebaseAdminAuthenticated()) {
+        setDoc(
+          doc(db, 'systemConfig', 'subscriptionPlans'),
+          {
+            plans: this.subscriptionPlans,
+            landingConfig: this.landingConfig,
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        ).catch(() => {});
+      }
       fetch('/api/system-config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plans: this.subscriptionPlans }),
+        body: JSON.stringify({
+          plans: this.subscriptionPlans,
+          landingConfig: this.landingConfig,
+        }),
+      }).catch(() => {});
+    } catch {}
+    this.notify();
+  }
+
+  private saveLandingConfigToStorage() {
+    try {
+      localStorage.setItem(LANDING_CONFIG_STORAGE_KEY, JSON.stringify(this.landingConfig));
+      const nowIso = new Date().toISOString();
+      if (this.isFirebaseAdminAuthenticated()) {
+        setDoc(
+          doc(db, 'systemConfig', 'subscriptionPlans'),
+          {
+            plans: this.subscriptionPlans,
+            landingConfig: this.landingConfig,
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        ).catch(() => {});
+      }
+      fetch('/api/system-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          plans: this.subscriptionPlans,
+          landingConfig: this.landingConfig,
+        }),
       }).catch(() => {});
     } catch {}
     this.notify();
@@ -905,18 +974,28 @@ class AccountService {
 
   private initFirestoreSync() {
     try {
-      // Sincronizar Planos públicos de assinatura (somente leitura pública)
+      // Sincronizar Planos públicos de assinatura e explicação da página inicial
       const plansDoc = doc(db, 'systemConfig', 'subscriptionPlans');
       this.plansUnsub = onSnapshot(
         plansDoc,
         (snapshot) => {
           if (snapshot.exists()) {
-            const data = snapshot.data();
+            const data = snapshot.data() as {
+              plans?: SubscriptionPlan[];
+              landingConfig?: Partial<LandingExplanationConfig>;
+            };
+            let changed = false;
             if (Array.isArray(data?.plans) && data.plans.length > 0) {
               this.subscriptionPlans = data.plans;
               try { localStorage.setItem(PLANS_STORAGE_KEY, JSON.stringify(this.subscriptionPlans)); } catch {}
-              this.notify();
+              changed = true;
             }
+            if (data?.landingConfig && typeof data.landingConfig === 'object') {
+              this.landingConfig = { ...DEFAULT_LANDING_CONFIG, ...data.landingConfig };
+              try { localStorage.setItem(LANDING_CONFIG_STORAGE_KEY, JSON.stringify(this.landingConfig)); } catch {}
+              changed = true;
+            }
+            if (changed) this.notify();
           }
         },
         () => {}
@@ -974,6 +1053,12 @@ class AccountService {
           this.subscriptionPlans = data.plans;
           try {
             localStorage.setItem(PLANS_STORAGE_KEY, JSON.stringify(this.subscriptionPlans));
+          } catch {}
+        }
+        if (data?.landingConfig && typeof data.landingConfig === 'object') {
+          this.landingConfig = { ...DEFAULT_LANDING_CONFIG, ...data.landingConfig };
+          try {
+            localStorage.setItem(LANDING_CONFIG_STORAGE_KEY, JSON.stringify(this.landingConfig));
           } catch {}
         }
         this.notify();
@@ -1079,6 +1164,7 @@ class AccountService {
   public getAccounts(): UserAccount[] { return [...this.accounts]; }
   public getAccessRequests(): UserAccessRequest[] { return [...this.accessRequests]; }
   public getSubscriptionPlans(): SubscriptionPlan[] { return [...this.subscriptionPlans]; }
+  public getLandingConfig(): LandingExplanationConfig { return { ...this.landingConfig }; }
   public getCurrentSession(): UserAccount | null { return this.currentSession; }
 
   public addAccessRequest(data: { name: string; email: string; phoneWhatsapp: string; storeName: string }) {
@@ -1334,7 +1420,7 @@ class AccountService {
     if (!usernameCheck.isValid) {
       return {
         success: false,
-        message: 'O nome de usuário deve ter entre 4 e no máximo 8 caracteres (não pode passar de 8), maiúscula, minúscula, número, caractere especial e sem espaços.',
+        message: 'O nome de usuário deve ter exatamente 8 caracteres, com maiúscula, minúscula, número, caractere especial e sem espaços.',
       };
     }
     if (hasAccentsOrDiacritics(data.password)) {
@@ -1344,7 +1430,7 @@ class AccountService {
     if (!passwordCheck.isValid) {
       return {
         success: false,
-        message: 'A senha deve ter entre 4 e no máximo 8 caracteres (não pode passar de 8), maiúscula, minúscula, número, caractere especial e sem espaços.',
+        message: 'A senha deve ter exatamente 8 caracteres, com maiúscula, minúscula, número, caractere especial e sem espaços.',
       };
     }
     if (this.accounts.some((a) => a.username.toLowerCase() === data.username.toLowerCase().trim())) {
@@ -1517,7 +1603,7 @@ class AccountService {
       if (!validateUsernameSecurity(data.username.trim()).isValid) {
         return {
           success: false,
-          message: 'O nome de usuário deve ter entre 4 e no máximo 8 caracteres (até 8), maiúscula, minúscula, número, caractere especial e sem espaços.',
+          message: 'O nome de usuário deve ter exatamente 8 caracteres, maiúscula, minúscula, número, caractere especial e sem espaços.',
         };
       }
     }
@@ -1528,7 +1614,7 @@ class AccountService {
       if (!validatePasswordSecurity(rawPass).isValid) {
         return {
           success: false,
-          message: 'A senha deve ter entre 4 e no máximo 8 caracteres (até 8), maiúscula, minúscula, número, caractere especial e sem espaços.',
+          message: 'A senha deve ter exatamente 8 caracteres, maiúscula, minúscula, número, caractere especial e sem espaços.',
         };
       }
     }
@@ -1671,6 +1757,109 @@ class AccountService {
     this.subscriptionPlans = [newPlan, ...this.subscriptionPlans];
     this.savePlansToStorage();
     return { success: true, message: `Plano "${newPlan.name}" criado com sucesso!`, plan: newPlan };
+  }
+
+  public updateSubscriptionPlan(
+    planId: string,
+    data: {
+      period?: PlanPeriod;
+      name?: string;
+      price?: number;
+      durationDays?: number;
+      description?: string;
+    }
+  ): { success: boolean; message: string; plan?: SubscriptionPlan } {
+    if (this.currentSession?.role !== 'super_admin') {
+      return { success: false, message: 'Acesso negado: somente o Administrador Geral pode modificar planos.' };
+    }
+    const existing = this.subscriptionPlans.find((p) => p.id === planId);
+    if (!existing) {
+      return { success: false, message: 'Plano não encontrado.' };
+    }
+    const nextName = data.name !== undefined ? data.name.trim() : existing.name;
+    if (!nextName || nextName.length < 2) {
+      return { success: false, message: 'Informe um nome válido para o plano.' };
+    }
+    const nextPrice = data.price !== undefined ? data.price : existing.price;
+    if (Number.isNaN(nextPrice) || nextPrice < 0) {
+      return { success: false, message: 'Informe um valor válido para o plano.' };
+    }
+    const nextPeriod = data.period || existing.period;
+    const nextDuration =
+      nextPeriod === 'vitalicio'
+        ? 36500
+        : data.durationDays !== undefined && data.durationDays > 0
+        ? data.durationDays
+        : existing.durationDays;
+
+    const updatedPlan: SubscriptionPlan = {
+      ...existing,
+      period: nextPeriod,
+      name: nextName,
+      price: Number(nextPrice.toFixed(2)),
+      durationDays: nextDuration,
+      description: data.description !== undefined ? data.description.trim() : existing.description,
+    };
+
+    this.subscriptionPlans = this.subscriptionPlans.map((p) =>
+      p.id === planId ? updatedPlan : p
+    );
+    this.savePlansToStorage();
+    return {
+      success: true,
+      message: `Plano "${updatedPlan.name}" atualizado e refletido na página inicial!`,
+      plan: updatedPlan,
+    };
+  }
+
+  public updateLandingConfig(
+    data: Partial<LandingExplanationConfig>
+  ): { success: boolean; message: string; config?: LandingExplanationConfig } {
+    if (this.currentSession?.role !== 'super_admin') {
+      return {
+        success: false,
+        message: 'Acesso negado: somente o Administrador Geral pode alterar os textos e explicações da página inicial.',
+      };
+    }
+
+    const trialDaysNum =
+      data.trialDays !== undefined && !Number.isNaN(Number(data.trialDays))
+        ? Math.max(0, Math.min(90, Math.floor(Number(data.trialDays))))
+        : this.landingConfig.trialDays;
+
+    this.landingConfig = {
+      ...this.landingConfig,
+      ...data,
+      trialDays: trialDaysNum,
+      updatedAt: new Date().toISOString(),
+      updatedBy: this.currentSession.username,
+    };
+    this.saveLandingConfigToStorage();
+    return {
+      success: true,
+      message: 'Explicação da página inicial atualizada com sucesso!',
+      config: { ...this.landingConfig },
+    };
+  }
+
+  public resetLandingConfig(): { success: boolean; message: string; config?: LandingExplanationConfig } {
+    if (this.currentSession?.role !== 'super_admin') {
+      return {
+        success: false,
+        message: 'Acesso negado: somente o Administrador Geral pode restaurar os textos padrão.',
+      };
+    }
+    this.landingConfig = {
+      ...DEFAULT_LANDING_CONFIG,
+      updatedAt: new Date().toISOString(),
+      updatedBy: this.currentSession.username,
+    };
+    this.saveLandingConfigToStorage();
+    return {
+      success: true,
+      message: 'Explicação restaurada para o padrão oficial.',
+      config: { ...this.landingConfig },
+    };
   }
 
   public toggleSubscriptionPlanStatus(planId: string): { success: boolean; message: string } {
@@ -1978,7 +2167,7 @@ class AccountService {
     if (!validatePasswordSecurity(newPassword).isValid) {
       return {
         success: false,
-        message: 'A nova senha deve ter entre 4 e no máximo 8 caracteres (até 8), maiúscula, minúscula, número, caractere especial e sem espaços.',
+        message: 'A nova senha deve ter exatamente 8 caracteres, maiúscula, minúscula, número, caractere especial e sem espaços.',
       };
     }
 
@@ -2149,7 +2338,7 @@ class AccountService {
     if (!validatePasswordSecurity(newPassword).isValid) {
       return {
         success: false,
-        message: 'A nova senha deve ter entre 4 e no máximo 8 caracteres (até 8), maiúscula, minúscula, número, caractere especial e sem espaços.',
+        message: 'A nova senha deve ter exatamente 8 caracteres, maiúscula, minúscula, número, caractere especial e sem espaços.',
       };
     }
     const safeHash = hashPassword(newPassword);

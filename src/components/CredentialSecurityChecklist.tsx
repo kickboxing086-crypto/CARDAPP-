@@ -33,7 +33,7 @@ export const CredentialSecurityChecklist: React.FC<CredentialSecurityChecklistPr
   const items = [
     {
       key: 'len',
-      label: `Até ${MAX_CREDENTIAL_LENGTH} caract. (${value.length}/${MAX_CREDENTIAL_LENGTH})`,
+      label: `${MAX_CREDENTIAL_LENGTH} caract. obrigatórios (${value.length}/${MAX_CREDENTIAL_LENGTH})`,
       ok: lengthOk,
       dangerOnFail: exceedsMax,
     },
@@ -110,8 +110,8 @@ export const CredentialSecurityChecklist: React.FC<CredentialSecurityChecklistPr
       <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-[11px] space-y-1.5">
         <span className="text-[10px] uppercase font-black text-slate-600 block tracking-wider">
           {fieldType === 'username'
-            ? `Check do Usuário (Máximo ${MAX_CREDENTIAL_LENGTH} caracteres):`
-            : `Check da Senha (Máximo ${MAX_CREDENTIAL_LENGTH} caracteres):`}
+            ? `Check do Usuário (${MAX_CREDENTIAL_LENGTH} caracteres):`
+            : `Check da Senha (${MAX_CREDENTIAL_LENGTH} caracteres):`}
         </span>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
           {items.map((item) => {

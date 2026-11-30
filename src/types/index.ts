@@ -165,6 +165,25 @@ export interface SubscriptionPlan {
   createdBy: string;
 }
 
+export interface LandingExplanationConfig {
+  heroTag: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  trialDays: number;
+  monthlyCardLabel: string;
+  monthlySuffix: string;
+  monthlyExplanation: string;
+  benefit1Title: string;
+  benefit1Text: string;
+  benefit2Title: string;
+  benefit2Text: string;
+  benefit3Title: string;
+  benefit3Text: string;
+  plansSectionTitle: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 // User accounts and multi-tenant authentication
 export interface UserAccount {
   id: string;

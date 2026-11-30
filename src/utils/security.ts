@@ -5,7 +5,7 @@ import {
 } from '../types';
 
 export const MAX_CREDENTIAL_LENGTH = 8;
-export const MIN_CREDENTIAL_LENGTH = 4;
+export const MIN_CREDENTIAL_LENGTH = 8;
 
 /**
  * Verifica se a string contém qualquer tipo de acento real ou cedilha em português

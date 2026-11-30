@@ -252,12 +252,14 @@ app.delete('/api/accounts/:id', (req, res) => {
 interface ServerSystemConfig {
   supportWhatsapp: string;
   plans?: any[];
+  landingConfig?: Record<string, any> | null;
   updatedAt: string;
 }
 
 const memorySystemConfig: ServerSystemConfig = {
   supportWhatsapp: '5584986113980',
   plans: [],
+  landingConfig: null,
   updatedAt: '',
 };
 
@@ -270,6 +272,9 @@ function loadSystemConfigFromDisk() {
         memorySystemConfig.supportWhatsapp = phone || '5584986113980';
         if (Array.isArray(data.plans)) {
           memorySystemConfig.plans = data.plans;
+        }
+        if (data.landingConfig && typeof data.landingConfig === 'object') {
+          memorySystemConfig.landingConfig = data.landingConfig;
         }
         memorySystemConfig.updatedAt = String(data.updatedAt || '');
       }
@@ -310,6 +315,9 @@ app.get('/api/system-config', async (_req, res) => {
           if (Array.isArray(pData?.plans)) {
             memorySystemConfig.plans = pData.plans;
           }
+          if (pData?.landingConfig && typeof pData.landingConfig === 'object') {
+            memorySystemConfig.landingConfig = pData.landingConfig;
+          }
         }
         saveSystemConfigToDisk();
       } catch (e) {
@@ -322,48 +330,66 @@ app.get('/api/system-config', async (_req, res) => {
       success: true,
       supportWhatsapp: memorySystemConfig.supportWhatsapp || '5584986113980',
       plans: memorySystemConfig.plans || [],
+      landingConfig: memorySystemConfig.landingConfig || null,
       updatedAt: memorySystemConfig.updatedAt || '',
     });
   } catch {
-    return res.status(500).json({ success: false, supportWhatsapp: '5584986113980', plans: [] });
+    return res.status(500).json({
+      success: false,
+      supportWhatsapp: '5584986113980',
+      plans: [],
+      landingConfig: null,
+    });
   }
 });
 
 app.post('/api/system-config', async (req, res) => {
   try {
-    const rawPhone = String(req.body?.supportWhatsapp || '').replace(/\D/g, '');
-    let normalized = rawPhone || '5584986113980';
-    if (normalized.startsWith('0') && (normalized.length === 11 || normalized.length === 12)) {
-      normalized = normalized.slice(1);
-    }
-    if (normalized && !normalized.startsWith('55') && (normalized.length === 10 || normalized.length === 11)) {
-      normalized = `55${normalized}`;
+    const hasPhoneField =
+      req.body && Object.prototype.hasOwnProperty.call(req.body, 'supportWhatsapp');
+    if (hasPhoneField) {
+      const rawPhone = String(req.body.supportWhatsapp || '').replace(/\D/g, '');
+      let normalized = rawPhone || '5584986113980';
+      if (normalized.startsWith('0') && (normalized.length === 11 || normalized.length === 12)) {
+        normalized = normalized.slice(1);
+      }
+      if (normalized && !normalized.startsWith('55') && (normalized.length === 10 || normalized.length === 11)) {
+        normalized = `55${normalized}`;
+      }
+      memorySystemConfig.supportWhatsapp = normalized;
     }
 
-    memorySystemConfig.supportWhatsapp = normalized;
     if (Array.isArray(req.body?.plans)) {
       memorySystemConfig.plans = req.body.plans;
+    }
+    if (req.body?.landingConfig && typeof req.body.landingConfig === 'object') {
+      memorySystemConfig.landingConfig = req.body.landingConfig;
     }
     memorySystemConfig.updatedAt = new Date().toISOString();
     saveSystemConfigToDisk();
 
     if (db && adminFirestoreAvailable) {
       try {
-        await db.collection('systemConfig').doc('platformSettings').set(
-          {
-            supportWhatsapp: memorySystemConfig.supportWhatsapp,
-            updatedAt: memorySystemConfig.updatedAt,
-          },
-          { merge: true }
-        );
-        if (Array.isArray(memorySystemConfig.plans)) {
-          await db.collection('systemConfig').doc('subscriptionPlans').set(
+        if (hasPhoneField) {
+          await db.collection('systemConfig').doc('platformSettings').set(
             {
-              plans: memorySystemConfig.plans,
+              supportWhatsapp: memorySystemConfig.supportWhatsapp,
               updatedAt: memorySystemConfig.updatedAt,
             },
             { merge: true }
           );
+        }
+        if (Array.isArray(memorySystemConfig.plans) || memorySystemConfig.landingConfig) {
+          const payload: Record<string, any> = {
+            updatedAt: memorySystemConfig.updatedAt,
+          };
+          if (Array.isArray(memorySystemConfig.plans)) {
+            payload.plans = memorySystemConfig.plans;
+          }
+          if (memorySystemConfig.landingConfig) {
+            payload.landingConfig = memorySystemConfig.landingConfig;
+          }
+          await db.collection('systemConfig').doc('subscriptionPlans').set(payload, { merge: true });
         }
       } catch (e) {
         if (isPermissionDeniedError(e)) {

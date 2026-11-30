@@ -1368,12 +1368,13 @@ export default function App() {
         />
       )}
 
-      {/* 1. SAAS LANDING PAGE (PLANO A PARTIR DE R$ 2,00/MÊS E ALTA CONVERSÃO) */}
+      {/* 1. PORTAL INICIAL DIRETO (VALOR MENSAL + CADASTRO DA LOJA) */}
       {currentView === 'landing' && (
         <LandingPage
           onOpenLogin={() => handleNavigateToLogin('login')}
           onOpenRegister={() => handleNavigateToLogin('register')}
           onOpenDemoMenu={handleOpenDemoMenu}
+          onLoginSuccess={handleLoginSuccess}
         />
       )}
 
@@ -1383,6 +1384,7 @@ export default function App() {
           onOpenLogin={() => handleNavigateToLogin('login')}
           onOpenRegister={() => handleNavigateToLogin('register')}
           onOpenDemoMenu={handleOpenDemoMenu}
+          onLoginSuccess={handleLoginSuccess}
         />
       )}
 
@@ -1700,11 +1702,11 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleGoToLanding}
-                    className="text-slate-400 hover:text-slate-700 transition-colors flex items-center gap-1 cursor-pointer"
-                    title="Voltar para a Landing Page Oficial"
+                    className="text-slate-600 hover:text-slate-900 font-bold transition-colors flex items-center gap-1 cursor-pointer"
+                    title="Voltar para a tela inicial"
                   >
                     <Home className="w-3.5 h-3.5" />
-                    <span>Landing Page</span>
+                    <span>Início / Criar Loja</span>
                   </button>
 
                   <span className="text-slate-300">•</span>

@@ -42,6 +42,9 @@ import {
   Award,
   Bell,
   Phone,
+  RotateCcw,
+  Save,
+  FileText,
 } from 'lucide-react';
 import {
   UserAccount,
@@ -49,6 +52,7 @@ import {
   SubscriptionPlan,
   PlanPeriod,
   PlanTier,
+  LandingExplanationConfig,
 } from '../types';
 import {
   accountService,
@@ -172,6 +176,16 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
   const [planDurationDays, setPlanDurationDays] = useState('30');
   const [planDescription, setPlanDescription] = useState('');
   const [planTargetAccountId, setPlanTargetAccountId] = useState('');
+  const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
+
+  // Landing Page Explanation Config State (SuperAdmin only)
+  const [landingConfigForm, setLandingConfigForm] = useState<LandingExplanationConfig>(() =>
+    accountService.getLandingConfig()
+  );
+  const [landingConfigFeedback, setLandingConfigFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   // Users Filter & Search State
   const initialFilters = useMemo(() => loadSuperAdminFilters(), []);
@@ -340,6 +354,7 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
       setAccessRequests(accountService.getAccessRequests());
       setPlans(accountService.getSubscriptionPlans());
       setSupportWhatsappInput(formatBrazilPhoneInput(accountService.getSupportWhatsapp()));
+      setLandingConfigForm(accountService.getLandingConfig());
       accountService.refreshAccountsFromRemote(true).catch(() => {});
     }
     const unsub = accountService.subscribe(() => {
@@ -517,7 +532,7 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
       setFormFeedback({
         type: 'error',
         message:
-          'O nome de usuário deve ter entre 4 e no máximo 8 caracteres (não pode passar de 8), maiúscula, minúscula, número, caractere especial e sem espaços.',
+          'O nome de usuário deve ter exatamente 8 caracteres, maiúscula, minúscula, número, caractere especial e sem espaços.',
       });
       return;
     }
@@ -526,7 +541,7 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
       setFormFeedback({
         type: 'error',
         message:
-          'A senha deve ter entre 4 e no máximo 8 caracteres (não pode passar de 8), maiúscula, minúscula, número, caractere especial e sem espaços.',
+          'A senha deve ter exatamente 8 caracteres, maiúscula, minúscula, número, caractere especial e sem espaços.',
       });
       return;
     }
@@ -791,14 +806,51 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
     setPlanDurationDays(String(PLAN_PERIOD_DAYS[period]));
   };
 
+  const handleStartEditPlan = (plan: SubscriptionPlan) => {
+    setEditingPlanId(plan.id);
+    setPlanPeriod(plan.period);
+    setPlanName(plan.name);
+    setPlanPrice(plan.price.toFixed(2));
+    setPlanDurationDays(String(plan.durationDays));
+    setPlanDescription(plan.description || '');
+    setPlanTargetAccountId('');
+  };
+
+  const handleCancelEditPlan = () => {
+    setEditingPlanId(null);
+    setPlanPeriod('mensal');
+    setPlanName('Plano Mensal');
+    setPlanPrice('29.99');
+    setPlanDurationDays('30');
+    setPlanDescription('');
+    setPlanTargetAccountId('');
+  };
+
   const handleCreateExclusivePlan = (e: React.FormEvent) => {
     e.preventDefault();
     if (!isSuperAdmin) {
-      showToast('error', 'Apenas o Administrador Geral pode criar planos.');
+      showToast('error', 'Apenas o Administrador Geral pode criar ou modificar planos.');
       return;
     }
     const numericPrice = parseFloat(planPrice.replace(',', '.'));
     const numericDays = planPeriod === 'vitalicio' ? 36500 : parseInt(planDurationDays, 10);
+
+    if (editingPlanId) {
+      const res = accountService.updateSubscriptionPlan(editingPlanId, {
+        period: planPeriod,
+        name: planName,
+        price: numericPrice,
+        durationDays: numericDays,
+        description: planDescription,
+      });
+      if (res.success) {
+        showToast('success', res.message);
+        handleCancelEditPlan();
+      } else {
+        showToast('error', res.message);
+      }
+      return;
+    }
 
     const res = accountService.createSubscriptionPlan({
       period: planPeriod,
@@ -818,6 +870,39 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
       }
       setPlanDescription('');
     } else {
+      showToast('error', res.message);
+    }
+  };
+
+  const handleSaveLandingConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSuperAdmin) {
+      showToast('error', 'Apenas o Administrador Geral pode modificar os textos da página inicial.');
+      return;
+    }
+    const res = accountService.updateLandingConfig(landingConfigForm);
+    if (res.success && res.config) {
+      setLandingConfigForm(res.config);
+      setLandingConfigFeedback({ type: 'success', message: res.message });
+      showToast('success', res.message);
+    } else {
+      setLandingConfigFeedback({ type: 'error', message: res.message });
+      showToast('error', res.message);
+    }
+  };
+
+  const handleResetLandingConfig = () => {
+    if (!isSuperAdmin) {
+      showToast('error', 'Apenas o Administrador Geral pode restaurar os textos padrão.');
+      return;
+    }
+    const res = accountService.resetLandingConfig();
+    if (res.success && res.config) {
+      setLandingConfigForm(res.config);
+      setLandingConfigFeedback({ type: 'success', message: res.message });
+      showToast('success', res.message);
+    } else {
+      setLandingConfigFeedback({ type: 'error', message: res.message });
       showToast('error', res.message);
     }
   };
@@ -1498,7 +1583,7 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                         Criar Nova Loja / Login
                       </span>
                       <span className="text-[11px] text-slate-600 block">
-                        Gere acesso seguro (até 8 caracteres) já escolhendo o plano.
+                        Gere acesso seguro (8 caracteres) já escolhendo o plano.
                       </span>
                     </button>
                   </div>
@@ -2231,27 +2316,40 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                       <span>Exclusivo do Administrador Geral</span>
                     </div>
                     <h2 className="text-lg sm:text-xl font-black font-display text-white">
-                      Criador de Planos Oficiais CARDAPP
+                      Planos e Explicação Oficial CARDAPP
                     </h2>
                     <p className="text-xs text-slate-300 max-w-2xl">
-                      Somente sua conta de Administrador Geral pode criar e configurar os planos{' '}
+                      Os valores dos planos e os textos explicativos da página inicial permanecem fixos e{' '}
                       <strong className="text-amber-300">
-                        Mensal, Trimestral, Semestral, Anual e Vitalício
-                      </strong>{' '}
-                      e atribuí-los às lojas clientes.
+                        só mudam quando o Administrador Geral alterar aqui
+                      </strong>
+                      .
                     </p>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
-                  {/* Form de Criação de Plano */}
+                  {/* Form de Criação / Edição de Plano */}
                   <form
                     onSubmit={handleCreateExclusivePlan}
                     className="lg:col-span-2 bg-white p-5 sm:p-6 rounded-3xl border border-amber-300 shadow-sm space-y-4 h-fit"
                   >
-                    <div className="flex items-center gap-2 pb-2 border-b border-slate-100">
-                      <Award className="w-4 h-4 text-amber-600" />
-                      <h3 className="font-black text-base text-slate-950">Novo Plano de Assinatura</h3>
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                      <div className="flex items-center gap-2">
+                        <Award className="w-4 h-4 text-amber-600" />
+                        <h3 className="font-black text-base text-slate-950">
+                          {editingPlanId ? 'Editar Plano Selecionado' : 'Novo Plano de Assinatura'}
+                        </h3>
+                      </div>
+                      {editingPlanId && (
+                        <button
+                          type="button"
+                          onClick={handleCancelEditPlan}
+                          className="text-xs font-bold text-slate-600 hover:text-slate-950 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      )}
                     </div>
 
                     {/* Seletor Luxury de Modalidade (Mensal, Trimestral, Semestral, Anual, Vitalício) */}
@@ -2401,13 +2499,33 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                       </div>
                     )}
 
-                    <button
-                      type="submit"
-                      className="w-full py-3.5 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs uppercase tracking-wide flex items-center justify-center gap-2 shadow-md cursor-pointer"
-                    >
-                      <Plus className="w-4 h-4 stroke-[3]" />
-                      <span>Criar Plano Exclusivo</span>
-                    </button>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <button
+                        type="submit"
+                        className="flex-1 py-3.5 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs uppercase tracking-wide flex items-center justify-center gap-2 shadow-md cursor-pointer"
+                      >
+                        {editingPlanId ? (
+                          <>
+                            <Save className="w-4 h-4 stroke-[2.5]" />
+                            <span>Salvar Alterações do Plano</span>
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="w-4 h-4 stroke-[3]" />
+                            <span>Criar Plano Exclusivo</span>
+                          </>
+                        )}
+                      </button>
+                      {editingPlanId && (
+                        <button
+                          type="button"
+                          onClick={handleCancelEditPlan}
+                          className="py-3.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      )}
+                    </div>
                   </form>
 
                   {/* Catálogo de Planos Criados */}
@@ -2425,7 +2543,9 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                       <div
                         key={plan.id}
                         className={`bg-white p-4 sm:p-5 rounded-2xl border shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                          plan.period === 'vitalicio'
+                          editingPlanId === plan.id
+                            ? 'border-amber-500 ring-2 ring-amber-400/50 bg-amber-50/40'
+                            : plan.period === 'vitalicio'
                             ? 'border-amber-400 bg-gradient-to-r from-amber-50/70 to-white'
                             : 'border-slate-200'
                         }`}
@@ -2466,6 +2586,16 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                         <div className="flex items-center gap-2 shrink-0">
                           <button
                             type="button"
+                            onClick={() => handleStartEditPlan(plan)}
+                            className="px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-slate-950 border border-amber-300 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                            title="Editar valor, nome, vigência ou descrição"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                            <span>Editar</span>
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() => accountService.toggleSubscriptionPlanStatus(plan.id)}
                             className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs cursor-pointer"
                           >
@@ -2486,6 +2616,272 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                     ))}
                   </div>
                 </div>
+
+                {/* Editor da Explicação e Textos da Página Inicial (Landing Page) */}
+                <form
+                  onSubmit={handleSaveLandingConfig}
+                  className="bg-white p-5 sm:p-6 rounded-3xl border border-amber-300 shadow-sm space-y-5"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <FileText className="w-4 h-4 text-amber-600" />
+                        <h3 className="font-black text-base text-slate-950">
+                          Explicação e Textos da Página Inicial (Landing Page)
+                        </h3>
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1">
+                        A explicação exibida ao abrir o sistema permanece fixa e só é alterada quando você salvar modificações aqui.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleResetLandingConfig}
+                      className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-auto"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Restaurar Padrão</span>
+                    </button>
+                  </div>
+
+                  {landingConfigFeedback && (
+                    <div
+                      className={`p-3 rounded-xl text-xs font-bold ${
+                        landingConfigFeedback.type === 'success'
+                          ? 'bg-emerald-50 text-emerald-800 border border-emerald-300'
+                          : 'bg-red-50 text-red-800 border border-red-300'
+                      }`}
+                    >
+                      {landingConfigFeedback.message}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="space-y-1">
+                      <label className="block text-xs font-bold text-slate-800">
+                        Chamada Superior (Etiqueta)
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={landingConfigForm.heroTag}
+                        onChange={(e) =>
+                          setLandingConfigForm((prev) => ({ ...prev, heroTag: e.target.value }))
+                        }
+                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold focus:outline-none focus:border-amber-500 text-slate-900"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-xs font-bold text-slate-800">
+                        Título Principal da Explicação
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={landingConfigForm.heroTitle}
+                        onChange={(e) =>
+                          setLandingConfigForm((prev) => ({ ...prev, heroTitle: e.target.value }))
+                        }
+                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold focus:outline-none focus:border-amber-500 text-slate-900"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-slate-800">
+                      Subtítulo Explicativo
+                    </label>
+                    <textarea
+                      rows={2}
+                      required
+                      value={landingConfigForm.heroSubtitle}
+                      onChange={(e) =>
+                        setLandingConfigForm((prev) => ({ ...prev, heroSubtitle: e.target.value }))
+                      }
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold focus:outline-none focus:border-amber-500 text-slate-900"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div className="space-y-1">
+                      <label className="block text-xs font-bold text-slate-800">
+                        Título do Cartão Amarelo
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={landingConfigForm.monthlyCardLabel}
+                        onChange={(e) =>
+                          setLandingConfigForm((prev) => ({
+                            ...prev,
+                            monthlyCardLabel: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold focus:outline-none focus:border-amber-500 text-slate-900"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-xs font-bold text-slate-800">
+                        Texto ao Lado do Valor Mensal
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={landingConfigForm.monthlySuffix}
+                        onChange={(e) =>
+                          setLandingConfigForm((prev) => ({
+                            ...prev,
+                            monthlySuffix: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold focus:outline-none focus:border-amber-500 text-slate-900"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-xs font-bold text-slate-800">
+                        Título da Lista de Planos
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={landingConfigForm.plansSectionTitle}
+                        onChange={(e) =>
+                          setLandingConfigForm((prev) => ({
+                            ...prev,
+                            plansSectionTitle: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold focus:outline-none focus:border-amber-500 text-slate-900"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-slate-800">
+                      Explicação do Valor Mensal e Teste Grátis
+                    </label>
+                    <textarea
+                      rows={2}
+                      required
+                      value={landingConfigForm.monthlyExplanation}
+                      onChange={(e) =>
+                        setLandingConfigForm((prev) => ({
+                          ...prev,
+                          monthlyExplanation: e.target.value,
+                        }))
+                      }
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold focus:outline-none focus:border-amber-500 text-slate-900"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-slate-100">
+                    <div className="space-y-2 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                      <label className="block text-[11px] font-bold text-slate-800">
+                        Tópico 1 — Destaque e Texto
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={landingConfigForm.benefit1Title}
+                        onChange={(e) =>
+                          setLandingConfigForm((prev) => ({
+                            ...prev,
+                            benefit1Title: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900"
+                      />
+                      <textarea
+                        rows={2}
+                        required
+                        value={landingConfigForm.benefit1Text}
+                        onChange={(e) =>
+                          setLandingConfigForm((prev) => ({
+                            ...prev,
+                            benefit1Text: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-800"
+                      />
+                    </div>
+
+                    <div className="space-y-2 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                      <label className="block text-[11px] font-bold text-slate-800">
+                        Tópico 2 — Destaque e Texto
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={landingConfigForm.benefit2Title}
+                        onChange={(e) =>
+                          setLandingConfigForm((prev) => ({
+                            ...prev,
+                            benefit2Title: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900"
+                      />
+                      <textarea
+                        rows={2}
+                        required
+                        value={landingConfigForm.benefit2Text}
+                        onChange={(e) =>
+                          setLandingConfigForm((prev) => ({
+                            ...prev,
+                            benefit2Text: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-800"
+                      />
+                    </div>
+
+                    <div className="space-y-2 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                      <label className="block text-[11px] font-bold text-slate-800">
+                        Tópico 3 — Destaque e Texto
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={landingConfigForm.benefit3Title}
+                        onChange={(e) =>
+                          setLandingConfigForm((prev) => ({
+                            ...prev,
+                            benefit3Title: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900"
+                      />
+                      <textarea
+                        rows={2}
+                        required
+                        value={landingConfigForm.benefit3Text}
+                        onChange={(e) =>
+                          setLandingConfigForm((prev) => ({
+                            ...prev,
+                            benefit3Text: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-800"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
+                    <span className="text-[11px] text-slate-500">
+                      O valor mensal em destaque no topo da página acompanha automaticamente o plano Mensal ativo acima.
+                    </span>
+                    <button
+                      type="submit"
+                      className="py-3 px-6 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs uppercase tracking-wide inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer shrink-0"
+                    >
+                      <Save className="w-4 h-4" />
+                      <span>Salvar Explicação na Página Inicial</span>
+                    </button>
+                  </div>
+                </form>
               </div>
             )}
 
@@ -2501,7 +2897,7 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                         Cadastrar Novo Usuário / Loja
                       </h3>
                       <p className="text-xs text-slate-600">
-                        Credenciais exigem limite máximo de até 8 caracteres. Escolha o plano inicial exclusivo.
+                        Credenciais exigem exatamente 8 caracteres. Escolha o plano inicial exclusivo.
                       </p>
                     </div>
                     <button
@@ -2656,11 +3052,12 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1.5">
                         <label className="block text-xs font-bold text-slate-800">
-                          Nome de Usuário (até 8 caract.) *
+                          Nome de Usuário (8 caracteres) *
                         </label>
                         <input
                           type="text"
                           required
+                          minLength={8}
                           maxLength={8}
                           value={newUsername}
                           onChange={(e) => setNewUsername(e.target.value.slice(0, 8))}
@@ -2678,11 +3075,12 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
 
                       <div className="space-y-1.5">
                         <label className="block text-xs font-bold text-slate-800">
-                          Senha de Acesso (até 8 caract.) *
+                          Senha de Acesso (8 caracteres) *
                         </label>
                         <input
                           type="text"
                           required
+                          minLength={8}
                           maxLength={8}
                           value={newPassword}
                           onChange={(e) => setNewPassword(e.target.value.slice(0, 8))}
@@ -3322,7 +3720,7 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
 
                     <div className="space-y-1.5">
                       <label className="block text-xs font-bold text-slate-800">
-                        Nome de Usuário (máximo 8 caracteres) *
+                        Nome de Usuário (8 caracteres) *
                       </label>
                       <input
                         type="text"
@@ -3349,7 +3747,7 @@ export const SuperAdminModal: React.FC<SuperAdminModalProps> = ({
 
                     <div className="space-y-1.5">
                       <label className="block text-xs font-bold text-slate-800">
-                        Senha (máximo 8 caracteres) *
+                        Senha (8 caracteres) *
                       </label>
                       <div className="relative">
                         <input
