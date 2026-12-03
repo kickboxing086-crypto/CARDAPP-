@@ -124,6 +124,7 @@ export const ProductCustomizerModal: React.FC<ProductCustomizerModalProps> = ({
             <img
               src={product.image}
               alt={product.name}
+              referrerPolicy="no-referrer"
               onError={() => setImageError(true)}
               className="w-full h-full object-cover"
             />

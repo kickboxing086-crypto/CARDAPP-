@@ -564,7 +564,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           {/* CENTRO: Nome "Card" (Branco) + "app" (Amarelo) centralizado na parte superior */}
           <div className="flex items-center justify-center">
             <div className="inline-flex items-center gap-2 bg-slate-950 px-4 py-1.5 rounded-xl border-2 border-amber-400 shadow-xs">
-              <div className="w-6 h-6 rounded-md bg-amber-400 text-slate-950 flex items-center justify-center shrink-0">
+              <div className="w-6 h-6 rounded-md bg-amber-400 text-slate-950 flex items-center justify-center shrink-0 animate-float-soft">
                 <ForkKnifeIcon className="w-3.5 h-3.5 stroke-[2.2]" />
               </div>
               <span className="font-display font-bold text-lg tracking-tight leading-none select-none">
@@ -615,7 +615,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
           {/* COLUNA ESQUERDA: EXPLICAÇÃO CLARA SOBRE VALOR MENSAL, TESTE GRÁTIS E PLANOS */}
-          <section className="lg:col-span-5 space-y-4">
+          <section className="lg:col-span-5 space-y-4 animate-fade-up">
             <div className="space-y-2">
               <p className="text-xs font-bold uppercase tracking-wide text-amber-800">
                 {landingConfig.heroTag}
@@ -736,7 +736,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </section>
 
           {/* COLUNA DIREITA: FORMULÁRIO 2 EM 2 COM BOTÃO PROSSEGUIR */}
-          <section ref={formPanelRef} className="lg:col-span-7">
+          <section
+            ref={formPanelRef}
+            style={{ animationDelay: '80ms' }}
+            className="lg:col-span-7 animate-fade-up"
+          >
             <div className="bg-white rounded-2xl border-2 border-amber-400 shadow-xs overflow-hidden">
               {/* Cabeçalho Amarelo do Formulário com Abas */}
               <div className="bg-amber-400 px-5 py-3.5 text-slate-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -795,7 +799,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="p-5 sm:p-6 bg-white">
                 {/* MODO 1: CADASTRO DE 2 EM 2 */}
                 {panelMode === 'register' && (
-                  <form onSubmit={handleRegisterSubmit} className="space-y-5">
+                  <form onSubmit={handleRegisterSubmit} className="space-y-5 animate-in fade-in duration-200">
                     {/* Indicador de Etapas (4 etapas, 2 campos cada) */}
                     <div className="space-y-2 pb-1">
                       <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
@@ -818,7 +822,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     </div>
 
                     {regError && (
-                      <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs sm:text-sm font-semibold flex items-start gap-2">
+                      <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs sm:text-sm font-semibold flex items-start gap-2 animate-in fade-in slide-in-from-top-1 duration-200">
                         <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
                         <span>{regError}</span>
                       </div>
@@ -826,7 +830,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
                     {/* ETAPA 1 DE 4: SEU NOME + NOME DA LOJA */}
                     {regStep === 1 && (
-                      <div className="space-y-4">
+                      <div key="step-1" className="space-y-4 animate-in fade-in slide-in-from-top-1 duration-200">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                           <div className="space-y-1.5">
                             <label className="block text-xs font-semibold text-slate-900">
@@ -886,7 +890,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
                     {/* ETAPA 2 DE 4: ENDEREÇO DA LOJA + FOTO DE PERFIL / LOGOMARCA */}
                     {regStep === 2 && (
-                      <div className="space-y-4">
+                      <div key="step-2" className="space-y-4 animate-in fade-in slide-in-from-top-1 duration-200">
                         <div className="space-y-1.5">
                           <label className="block text-xs font-semibold text-slate-900">
                             3. Endereço Completo da Loja *
@@ -1013,7 +1017,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
                     {/* ETAPA 3 DE 4: WHATSAPP + E-MAIL OFICIAL */}
                     {regStep === 3 && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div key="step-3" className="grid grid-cols-1 sm:grid-cols-2 gap-4 animate-in fade-in slide-in-from-top-1 duration-200">
                         <div className="space-y-1.5">
                           <label className="block text-xs font-semibold text-slate-900">
                             5. WhatsApp da Loja (com DDD) *
@@ -1079,7 +1083,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
                     {/* ETAPA 4 DE 4: USUÁRIO (8 CARACTERES) + SENHA (8 CARACTERES) */}
                     {regStep === 4 && (
-                      <div className="space-y-4">
+                      <div key="step-4" className="space-y-4 animate-in fade-in slide-in-from-top-1 duration-200">
                         <p className="text-xs text-slate-700 leading-relaxed bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
                           Para sua segurança, tanto o <strong>nome de usuário</strong> quanto a{' '}
                           <strong>senha</strong> devem ter exatamente <strong>8 caracteres</strong>{' '}
@@ -1257,7 +1261,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
                 {/* MODO 2: LOGIN */}
                 {panelMode === 'login' && (
-                  <form onSubmit={handleLoginSubmit} className="space-y-4">
+                  <form key="panel-login" onSubmit={handleLoginSubmit} className="space-y-4 animate-in fade-in duration-200">
                     {loginError && (
                       <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs font-bold flex items-center gap-2">
                         <AlertCircle className="w-4 h-4 shrink-0" />
@@ -1340,7 +1344,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
                 {/* MODO 3: RECUPERAÇÃO DE SENHA */}
                 {panelMode === 'recover' && (
-                  <div className="space-y-4">
+                  <div key="panel-recover" className="space-y-4 animate-in fade-in duration-200">
                     {recoverError && (
                       <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs font-bold flex items-center gap-2">
                         <AlertCircle className="w-4 h-4 shrink-0" />

@@ -7,6 +7,7 @@ import { ForkKnifePlaceholder } from './ForkKnifeIcon';
 interface ProductCardProps {
   product: Product;
   quantityInCart: number;
+  animationIndex?: number;
   onAddToCart: (product: Product, quantityToAdd: number) => void;
   onUpdateQuantity: (product: Product, newQuantity: number) => void;
   onOpenDetails: (product: Product) => void;
@@ -15,6 +16,7 @@ interface ProductCardProps {
 export const ProductCard: React.FC<ProductCardProps> = ({
   product,
   quantityInCart,
+  animationIndex = 0,
   onAddToCart,
   onUpdateQuantity,
   onOpenDetails,
@@ -54,7 +56,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   return (
     <div
       onClick={() => onOpenDetails(product)}
-      className={`group relative bg-white rounded-2xl border transition-all duration-200 flex flex-row items-center justify-between p-3.5 sm:p-4 text-left cursor-pointer gap-3 sm:gap-4 shadow-2xs hover:shadow-md hover:border-amber-400 ${
+      style={{ animationDelay: `${Math.min(animationIndex * 45, 280)}ms` }}
+      className={`animate-fade-up group relative bg-white rounded-2xl border transition-all duration-200 flex flex-row items-center justify-between p-3.5 sm:p-4 text-left cursor-pointer gap-3 sm:gap-4 shadow-2xs hover:shadow-md hover:-translate-y-0.5 hover:border-amber-400 ${
         product.isAvailable
           ? 'border-amber-200/80 bg-white hover:bg-amber-50/20'
           : 'border-slate-200 opacity-60 bg-slate-50/50'
@@ -168,6 +171,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           <img
             src={product.image}
             alt={product.name}
+            referrerPolicy="no-referrer"
             onError={() => setImageError(true)}
             className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
           />

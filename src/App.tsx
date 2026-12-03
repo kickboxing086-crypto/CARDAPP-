@@ -272,6 +272,7 @@ export default function App() {
 
   // Splash Welcome Animation in Yellow & White (only when entering digital menu)
   const [showSplash, setShowSplash] = useState(false);
+  const lastSplashedStoreRef = useRef<string>('');
 
   // Authentication & Users
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(accountService.getCurrentSession());
@@ -463,6 +464,31 @@ export default function App() {
   useEffect(() => {
     saveSuperAdminOpenState(isSuperAdminModalOpen);
   }, [isSuperAdminModalOpen]);
+
+  useEffect(() => {
+    if (
+      currentView === 'menu' &&
+      !isResolvingStore &&
+      !storeResolveError &&
+      !isCeoModalOpen &&
+      !isSuperAdminModalOpen
+    ) {
+      if (lastSplashedStoreRef.current !== activeStoreId) {
+        lastSplashedStoreRef.current = activeStoreId;
+        setShowSplash(true);
+      }
+    } else if (currentView !== 'menu') {
+      lastSplashedStoreRef.current = '';
+      setShowSplash(false);
+    }
+  }, [
+    currentView,
+    activeStoreId,
+    isResolvingStore,
+    storeResolveError,
+    isCeoModalOpen,
+    isSuperAdminModalOpen,
+  ]);
 
   const hydrateClientUiForStore = (storeId: string, loadedProducts: Product[]) => {
     const cleanId = storeId || 'default_store';
@@ -1846,12 +1872,13 @@ export default function App() {
                     </div>
                   ) : (
                     <div className="flex flex-col gap-3 max-w-4xl mx-auto">
-                      {filteredProducts.map((product) => {
+                      {filteredProducts.map((product, index) => {
                         const existingInCart = cartItems.find((item) => item.product.id === product.id);
                         return (
                           <ProductCard
                             key={product.id}
                             product={product}
+                            animationIndex={index}
                             quantityInCart={existingInCart ? existingInCart.quantity : 0}
                             onAddToCart={(prod, qty) => handleAddToCart(prod, qty)}
                             onUpdateQuantity={(prod, qty) => handleUpdateCartQuantity(prod.id, qty)}

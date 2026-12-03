@@ -1,4 +1,10 @@
 import { Product, StoreSettings, Order, Category } from '../types';
+import acaiImg from '../assets/images/product_acai_bowl_1796322673814.jpg';
+import burgerImg from '../assets/images/product_smash_burger_1796322675077.jpg';
+import pizzaImg from '../assets/images/product_margherita_pizza_1796322675547.jpg';
+import friesImg from '../assets/images/product_crinkle_fries_1796322675879.jpg';
+import coxinhaImg from '../assets/images/product_coxinha_costela_1796322676047.jpg';
+import sodaImg from '../assets/images/product_redberry_soda_1796322677157.jpg';
 
 export const INITIAL_SETTINGS: StoreSettings = {
   storeName: 'CARDAPP Gourmet',
@@ -60,6 +66,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     name: 'Açaí Puro da Amazônia 500ml',
     description: 'Açaí cremoso batido na consistência perfeita, sem cristais de gelo e sem xaropes artificiais.',
     price: 22.00,
+    image: acaiImg,
     category: 'acai',
     isAvailable: true,
     promotion: {
@@ -82,6 +89,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     name: 'Smash Burger Duplo Bacon',
     description: 'Dois blends bovinos de 100g grelhados, queijo cheddar derretido, tiras de bacon crocante, cebola caramelizada e maionese no pão brioche.',
     price: 36.00,
+    image: burgerImg,
     category: 'burgers',
     isAvailable: true,
     promotion: {
@@ -102,6 +110,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     name: 'Pizza Napolitana Margherita',
     description: 'Massa artesanal de fermentação natural, molho de tomate pelado, muçarela de búfala fresca, folhas de manjericão e azeite extravirgem.',
     price: 52.00,
+    image: pizzaImg,
     category: 'pizzas',
     isAvailable: true,
     complements: [
@@ -115,6 +124,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     name: 'Batata Rústica Crinkle com Ervas',
     description: 'Batatas rústicas com corte crinkle ultra sequinhas, temperadas com sal marinho e alecrim fresco, servidas com molho da casa.',
     price: 24.00,
+    image: friesImg,
     category: 'porcoes',
     isAvailable: true,
     promotion: {
@@ -133,6 +143,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     name: 'Coxinha Artesanal de Costela Desfiada (2 un)',
     description: 'Massa de mandioca levinha recheada com costela desfiada cozida lentamente por 12 horas.',
     price: 18.00,
+    image: coxinhaImg,
     category: 'porcoes',
     isAvailable: true,
     promotion: {
@@ -150,6 +161,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     name: 'Soda Artesanal de Frutas Vermelhas 400ml',
     description: 'Elaborada com polpa pura de amoras e framboesas, suco de limão siciliano, água gaseificada e folhas de hortelã.',
     price: 14.00,
+    image: sodaImg,
     category: 'bebidas',
     isAvailable: true,
     complements: [

@@ -24,16 +24,17 @@ export const InstagramStoreProfile: React.FC<InstagramStoreProfileProps> = ({
       {/* Subtle Ambient Golden Glow in the background center */}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-96 h-48 bg-amber-300/20 blur-3xl rounded-full pointer-events-none -z-10" />
 
-      <div className="max-w-2xl mx-auto flex flex-col items-center justify-center text-center">
+      <div className="max-w-2xl mx-auto flex flex-col items-center justify-center text-center animate-fade-up">
         {/* Story Gradient Ring & Centered Store Avatar */}
         <div className="relative mb-3.5 group cursor-pointer">
-          <div className="p-1 rounded-full bg-gradient-to-tr from-amber-500 via-yellow-400 to-amber-300 shadow-md group-hover:scale-105 transition-transform duration-300">
+          <div className="p-1 rounded-full bg-gradient-to-tr from-amber-500 via-yellow-400 to-amber-300 shadow-md animate-ring-glow group-hover:scale-105 transition-transform duration-300">
             <div className="p-0.5 bg-white rounded-full">
               <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full overflow-hidden bg-amber-50 flex items-center justify-center border border-amber-200 shadow-inner">
                 {settings.logoBase64 ? (
                   <img
                     src={settings.logoBase64}
                     alt={settings.storeName}
+                    referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
                 ) : (

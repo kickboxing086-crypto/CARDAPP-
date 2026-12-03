@@ -144,7 +144,10 @@ export const Header: React.FC<HeaderProps> = ({
             <ShoppingBag className="w-4 h-4 stroke-[2.4]" />
             <span className="text-xs hidden md:inline">Sacola</span>
             {cartCount > 0 && (
-              <span className="inline-flex items-center justify-center min-w-4.5 h-4.5 px-1 text-[11px] font-black rounded-full bg-slate-950 text-amber-300">
+              <span
+                key={cartCount}
+                className="inline-flex items-center justify-center min-w-4.5 h-4.5 px-1 text-[11px] font-black rounded-full bg-slate-950 text-amber-300 animate-pop"
+              >
                 {cartCount}
               </span>
             )}

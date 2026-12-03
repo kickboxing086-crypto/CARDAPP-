@@ -1686,23 +1686,35 @@ export const storageService = {
 
   getProducts(): Product[] {
     const key = this.getProductsKey();
+    const hydrateDemoImages = (list: Product[]): Product[] => {
+      if (this.currentStoreId !== 'default_store' && this.currentStoreId !== 'master_admin') {
+        return list;
+      }
+      return list.map((item) => {
+        if (item.image) return item;
+        const match = INITIAL_PRODUCTS.find((p) => p.id === item.id);
+        return match?.image ? { ...item, image: match.image } : item;
+      });
+    };
+
     if (localStorageQuotaFallbackKeys.has(key) && Array.isArray(inMemoryProductsByStore[this.currentStoreId])) {
-      return inMemoryProductsByStore[this.currentStoreId];
+      return hydrateDemoImages(inMemoryProductsByStore[this.currentStoreId]);
     }
     try {
       const stored = localStorage.getItem(key);
       if (stored !== null) {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed)) {
-          inMemoryProductsByStore[this.currentStoreId] = parsed;
-          return parsed;
+          const hydrated = hydrateDemoImages(parsed);
+          inMemoryProductsByStore[this.currentStoreId] = hydrated;
+          return hydrated;
         }
       }
     } catch {
       // fallback
     }
     if (Array.isArray(inMemoryProductsByStore[this.currentStoreId])) {
-      return inMemoryProductsByStore[this.currentStoreId];
+      return hydrateDemoImages(inMemoryProductsByStore[this.currentStoreId]);
     }
     if (this.currentStoreId === 'default_store' || this.currentStoreId === 'master_admin') {
       inMemoryProductsByStore[this.currentStoreId] = INITIAL_PRODUCTS;
