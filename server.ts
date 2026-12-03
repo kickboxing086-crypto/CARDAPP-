@@ -546,8 +546,149 @@ function saveSystemConfigToDisk() {
 
 loadSystemConfigFromDisk();
 
+const SERVER_CRYPTO_KEY = 'CARDAPP_PLATFORM_ENCRYPTION_SECRET_KEY_2026';
+
+function computeServerStreamByte(key: string, salt: string, index: number): number {
+  const keyCode = key.charCodeAt(index % key.length);
+  const saltCode = salt.charCodeAt((index * 7 + 3) % salt.length);
+  return ((keyCode * 31 + saltCode * 17 + (index & 0xff) * 13) ^ (keyCode >>> 2)) & 0xff;
+}
+
+function decryptServerString(encryptedText: string): string {
+  if (!encryptedText || typeof encryptedText !== 'string' || !encryptedText.startsWith('enc$')) {
+    return encryptedText;
+  }
+  if (encryptedText.startsWith('enc$v2$')) {
+    try {
+      const rest = encryptedText.slice('enc$v2$'.length);
+      const sepIdx = rest.indexOf('$');
+      if (sepIdx > 0) {
+        const salt = rest.slice(0, sepIdx);
+        const b64 = rest.slice(sepIdx + 1);
+        const encBytes = Buffer.from(b64, 'base64');
+        const decBytes = Buffer.alloc(encBytes.length);
+        for (let i = 0; i < encBytes.length; i++) {
+          decBytes[i] = encBytes[i] ^ computeServerStreamByte(SERVER_CRYPTO_KEY, salt, i);
+        }
+        const parsed = JSON.parse(decBytes.toString('utf8'));
+        if (parsed && typeof parsed.t !== 'undefined') {
+          return String(parsed.t);
+        }
+      }
+    } catch {
+      return encryptedText;
+    }
+  }
+  try {
+    const encBytes = Buffer.from(encryptedText.slice(4), 'base64');
+    const decBytes = Buffer.alloc(encBytes.length);
+    for (let i = 0; i < encBytes.length; i++) {
+      decBytes[i] = encBytes[i] ^ SERVER_CRYPTO_KEY.charCodeAt(i % SERVER_CRYPTO_KEY.length);
+    }
+    const parsed = JSON.parse(decBytes.toString('utf8'));
+    if (parsed && typeof parsed.t !== 'undefined') {
+      return String(parsed.t);
+    }
+  } catch {}
+  return encryptedText;
+}
+
+function decryptFirestorePayloadServer<T>(docData: any): T {
+  if (!docData || typeof docData !== 'object') return docData as T;
+  if (docData._encrypted && typeof docData.payload === 'string') {
+    try {
+      const rawJson = decryptServerString(docData.payload);
+      return JSON.parse(rawJson) as T;
+    } catch {
+      return docData as T;
+    }
+  }
+  return docData as T;
+}
+
+function decodeFirestoreRestValue(val: any): any {
+  if (!val || typeof val !== 'object') return val;
+  if ('stringValue' in val) return val.stringValue;
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('timestampValue' in val) return val.timestampValue;
+  if ('nullValue' in val) return null;
+  if ('arrayValue' in val) {
+    const arr = Array.isArray(val.arrayValue?.values) ? val.arrayValue.values : [];
+    return arr.map(decodeFirestoreRestValue);
+  }
+  if ('mapValue' in val) {
+    return decodeFirestoreRestFields(val.mapValue?.fields || {});
+  }
+  return undefined;
+}
+
+function decodeFirestoreRestFields(fields: Record<string, any> | undefined): Record<string, any> {
+  const out: Record<string, any> = {};
+  if (!fields || typeof fields !== 'object') return out;
+  for (const [k, v] of Object.entries(fields)) {
+    out[k] = decodeFirestoreRestValue(v);
+  }
+  return out;
+}
+
+function buildFirestoreRestUrl(docOrColPath: string): string | null {
+  const projectId = firebaseConfig.projectId;
+  if (!projectId) return null;
+  const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+  const encodedPath = docOrColPath
+    .split('/')
+    .filter(Boolean)
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  const keyParam = firebaseConfig.apiKey
+    ? `?key=${encodeURIComponent(firebaseConfig.apiKey)}`
+    : '';
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/${encodedPath}${keyParam}`;
+}
+
+async function fetchPublicFirestoreDocRest(docPath: string): Promise<Record<string, any> | null> {
+  const url = buildFirestoreRestUrl(docPath);
+  if (!url) return null;
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3500);
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timeout);
+    if (!res.ok) return null;
+    const json = (await res.json()) as { fields?: Record<string, any> };
+    if (!json || !json.fields) return null;
+    return decodeFirestoreRestFields(json.fields);
+  } catch {
+    return null;
+  }
+}
+
+async function fetchPublicFirestoreCollectionRest(colPath: string): Promise<Record<string, any>[]> {
+  const baseUrl = buildFirestoreRestUrl(colPath);
+  if (!baseUrl) return [];
+  const sep = baseUrl.includes('?') ? '&' : '?';
+  const url = `${baseUrl}${sep}pageSize=100`;
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4000);
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timeout);
+    if (!res.ok) return [];
+    const json = (await res.json()) as { documents?: Array<{ fields?: Record<string, any> }> };
+    if (!Array.isArray(json?.documents)) return [];
+    return json.documents
+      .filter((d) => d && d.fields)
+      .map((d) => decodeFirestoreRestFields(d.fields));
+  } catch {
+    return [];
+  }
+}
+
 app.get('/api/system-config', async (_req, res) => {
   try {
+    let hydratedFromAdmin = false;
     if (db && adminFirestoreAvailable) {
       try {
         const snap = await db.collection('systemConfig').doc('platformSettings').get();
@@ -569,10 +710,23 @@ app.get('/api/system-config', async (_req, res) => {
           }
         }
         saveSystemConfigToDisk();
+        hydratedFromAdmin = true;
       } catch (e) {
         if (isPermissionDeniedError(e)) {
           adminFirestoreAvailable = false;
         }
+      }
+    }
+    if (!hydratedFromAdmin && (!memorySystemConfig.plans || memorySystemConfig.plans.length === 0)) {
+      const publicPlansDoc = await fetchPublicFirestoreDocRest('systemConfig/subscriptionPlans');
+      if (publicPlansDoc) {
+        if (Array.isArray(publicPlansDoc.plans)) {
+          memorySystemConfig.plans = publicPlansDoc.plans;
+        }
+        if (publicPlansDoc.landingConfig && typeof publicPlansDoc.landingConfig === 'object') {
+          memorySystemConfig.landingConfig = publicPlansDoc.landingConfig;
+        }
+        saveSystemConfigToDisk();
       }
     }
     return res.json({
@@ -872,6 +1026,7 @@ const RESERVED_SERVER_ROUTE_SLUGS = new Set([
   'cliente',
   'cardapio',
   'menu',
+  'demo',
   'landing',
   'api',
   'assets',
@@ -913,7 +1068,61 @@ function findServerStoreByTarget(rawTarget: string): ServerStoreData | null {
   return null;
 }
 
-// Resolução com fallback no Firestore Admin SDK quando a loja não está na memória do processo
+async function hydrateStoreFromPublicFirestoreRest(
+  storeId: string,
+  fallbackStoreName?: string,
+  extraSlug?: string
+): Promise<ServerStoreData | null> {
+  const cleanId = (storeId || '').trim();
+  if (!cleanId || !/^[a-zA-Z0-9_-]{1,140}$/.test(cleanId)) return null;
+
+  const [rootDoc, encSettingsDoc, encCategories, encProducts] = await Promise.all([
+    fetchPublicFirestoreDocRest(`stores/${cleanId}`),
+    fetchPublicFirestoreDocRest(`stores/${cleanId}/settings/current`),
+    fetchPublicFirestoreCollectionRest(`stores/${cleanId}/categories`),
+    fetchPublicFirestoreCollectionRest(`stores/${cleanId}/products`),
+  ]);
+
+  if (!rootDoc && !encSettingsDoc && encCategories.length === 0 && encProducts.length === 0) {
+    return null;
+  }
+
+  const decSettings = encSettingsDoc
+    ? decryptFirestorePayloadServer<Record<string, any>>(encSettingsDoc)
+    : null;
+  const decCategories = encCategories
+    .map((c) => decryptFirestorePayloadServer<Record<string, any>>(c))
+    .filter((c) => c && typeof c === 'object');
+  const decProducts = encProducts
+    .map((p) => decryptFirestorePayloadServer<Record<string, any>>(p))
+    .filter((p) => p && typeof p === 'object');
+
+  const storeName =
+    (decSettings?.storeName && decSettings.storeName !== 'Minha Loja' ? decSettings.storeName : '') ||
+    (rootDoc?.storeName && rootDoc.storeName !== 'Minha Loja' ? rootDoc.storeName : '') ||
+    fallbackStoreName ||
+    'Minha Loja';
+  const mainSlug = slugify(storeName) || extraSlug || slugify(cleanId);
+  const prevSlugs = Array.from(
+    new Set([mainSlug, extraSlug || ''].filter((s) => Boolean(s) && s.length >= 2))
+  );
+
+  const loaded: ServerStoreData = {
+    storeId: cleanId,
+    storeName,
+    slug: mainSlug,
+    previousSlugs: prevSlugs,
+    settings: decSettings || { storeName },
+    categories: decCategories,
+    products: decProducts,
+    updatedAt: String(decSettings?.updatedAt || rootDoc?.updatedAt || new Date().toISOString()),
+  };
+  memoryStores[cleanId] = loaded;
+  saveStoresToDisk();
+  return loaded;
+}
+
+// Resolução com fallback no Firestore Admin SDK ou Firestore Public REST API quando a loja não está na memória do processo
 async function findServerStoreByTargetAsync(rawTarget: string): Promise<ServerStoreData | null> {
   const inMem = findServerStoreByTarget(rawTarget);
   if (inMem) return inMem;
@@ -1011,6 +1220,39 @@ async function findServerStoreByTargetAsync(rawTarget: string): Promise<ServerSt
         console.warn('[Server DB] Error querying Firestore fallback:', e);
       }
     }
+  }
+
+  // Fallback via API REST pública do Firestore (respeita estritamente as Security Rules públicas)
+  try {
+    const isValidDocId = /^[a-zA-Z0-9_-]{1,140}$/.test(target);
+    const [slugDoc, directDoc] = await Promise.all([
+      targetSlug && targetSlug.length >= 2
+        ? fetchPublicFirestoreDocRest(`storeSlugs/${targetSlug}`)
+        : Promise.resolve(null),
+      isValidDocId
+        ? fetchPublicFirestoreDocRest(`stores/${target}`)
+        : Promise.resolve(null),
+    ]);
+
+    if (slugDoc?.storeId) {
+      const hydrated = await hydrateStoreFromPublicFirestoreRest(
+        String(slugDoc.storeId),
+        slugDoc.storeName ? String(slugDoc.storeName) : undefined,
+        targetSlug
+      );
+      if (hydrated) return hydrated;
+    }
+
+    if (directDoc?.id || (isValidDocId && target.startsWith('store_'))) {
+      const hydrated = await hydrateStoreFromPublicFirestoreRest(
+        target,
+        directDoc?.storeName ? String(directDoc.storeName) : undefined,
+        targetSlug
+      );
+      if (hydrated) return hydrated;
+    }
+  } catch (e) {
+    console.warn('[Server DB] Public REST fallback notice:', e);
   }
 
   return null;

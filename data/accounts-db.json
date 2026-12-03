@@ -1,1 +1,38 @@
-{}
+{
+  "acc_test": {
+    "id": "acc_test",
+    "userCode": "NZN939",
+    "usernameLower": "ab12#cde",
+    "role": "store_admin",
+    "storeId": "store_test_123",
+    "updatedAt": "2026-12-03T14:55:50.406Z",
+    "encryptedRecord": {
+      "id": "acc_test",
+      "username": "ab12#cde",
+      "role": "store_admin",
+      "storeId": "store_test_123",
+      "_encrypted": true,
+      "_securityVersion": "2026.CARDAPP_SEC_V5_SALTED",
+      "_updatedAt": "2026-12-03T14:55:50.406Z",
+      "payload": "enc$v2$c1d02b4fe84b3a17d6f91871$JlL+xfME2WWsFdY5jshuSGyuZPdTP1j5cXtlOAlxOKIe5AruogXEWvHpKIJ9jTHwINDq7KGdlfSX4fB+PRuJsrXBRIIwK/aZTz888PmQjYMhEhjVqa3X4RkgXJT93K9508Q5S6jJApxmTNnf/RXf94ya6aINM74equMDvbf4wPPdQtkq6SVxtEQwmN6+PHdEkCwwFRamYthTJNJmd9yuoe9hKQvUQN55vrQ+tPylSlodRY4uBmngk6ilUEcpFftvnndRwd/iEaWBM9WVO0wxjtd/gAyqA/Z1S1GA8tNMKy5hZ66F5X6yxqe2nqYrZYQFvhIGguesR0Yhn1K/X34mCOFq3eZVzNJ6LBG9LD9TmMYnktRkapm4efkir6UgJTJOnGjJ5GNXdF4+32PcPD+L/EZgjpAfpCeTQLZ59Ua8dMb1SVaEcMHuQYAfpelz9aToG9/NfmlMBGhzSfe7EzPVln7muPXrBa3s2Eg="
+    }
+  },
+  "acc_ceo": {
+    "id": "acc_ceo",
+    "userCode": "MCJ660",
+    "usernameLower": "loja_ceo",
+    "role": "store_admin",
+    "storeId": "store_test_123",
+    "updatedAt": "2026-12-03T15:01:22.745Z",
+    "encryptedRecord": {
+      "id": "acc_ceo",
+      "username": "loja_ceo",
+      "role": "store_admin",
+      "storeId": "store_test_123",
+      "_encrypted": true,
+      "_securityVersion": "2026.CARDAPP_SEC_V5_SALTED",
+      "_updatedAt": "2026-12-03T15:01:22.745Z",
+      "payload": "enc$v2$9cc26a99041eada131edc507$BB8pH/ZU7Dn7JICiZENdtoO5oDju0gmjUShKnCMnXXHP+rR7PezNKlLWQtWzS0SgCSZ5KO4zCKVh+ZeFg/SG9cnrndbgzsBCLW25wOiQoJbuK7Ve1mKgiSQZ19Vje3zsXjvBAaupEg9Pa9VcJdK/wrq0OsrZ0YmD3lOD+9G9zWHTPXWwAJSem25J5WPWIVqgiml58g6FiJD/H8eo5QCixc98oGAguJO6lMacYeZgONbIVGODI+v7kxT7rHqBgPNRYbC6u8V/ckCidtgly508UajXuHgViF2pSUHtpMYhKekScF9IKYlb5vSVQXggtIPzYYp1aficlhoDviwH4Kc1GuIFlyX/J6D5DVcI7TAPhsM71LWxiBJLBfB+4SXBvELkbKk32VVX5RILiKtNVqTTuyCW1uL5BNkPH5OqgBc+Y1sg3pNkzaywXOpxuG1SKOd9"
+    }
+  }
+}

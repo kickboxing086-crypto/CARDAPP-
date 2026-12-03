@@ -126,7 +126,58 @@ function extractStoreTargetFromLocation(): string {
   return '';
 }
 
+function isExplicitClienteLocation(): { isCliente: boolean; isDemo: boolean; isLogin: boolean; isRegister: boolean; isCeo: boolean } {
+  try {
+    const urlParams = new URLSearchParams(window.location.search);
+    const view = (urlParams.get('view') || '').toLowerCase();
+    const hash = typeof window !== 'undefined' ? window.location.hash.toLowerCase() : '';
+    const pathname = typeof window !== 'undefined' ? window.location.pathname.toLowerCase().replace(/\/$/, '') : '';
+
+    const isLogin =
+      view === 'login' ||
+      view === 'entrar' ||
+      pathname === '/login' ||
+      pathname === '/entrar' ||
+      hash === '#login';
+
+    const isRegister =
+      view === 'cadastro' ||
+      view === 'registrar' ||
+      view === 'register' ||
+      pathname === '/cadastro' ||
+      pathname === '/registrar';
+
+    const isDemo = view === 'demo' || pathname === '/demo';
+
+    const isCliente =
+      isDemo ||
+      view === 'cliente' ||
+      view === 'cardapio' ||
+      view === 'menu' ||
+      pathname === '/cliente' ||
+      pathname === '/cardapio' ||
+      pathname === '/menu' ||
+      hash.includes('cardapio');
+
+    const isCeo =
+      view === 'ceo' ||
+      view === 'admin' ||
+      pathname === '/ceo' ||
+      pathname === '/admin' ||
+      pathname.startsWith('/admin/') ||
+      hash.includes('admin');
+
+    return { isCliente, isDemo, isLogin, isRegister, isCeo };
+  } catch {
+    return { isCliente: false, isDemo: false, isLogin: false, isRegister: false, isCeo: false };
+  }
+}
+
 function resolveInitialStoreIdSync(): string {
+  const { isDemo } = isExplicitClienteLocation();
+  if (isDemo) {
+    return 'default_store';
+  }
   const target = extractStoreTargetFromLocation();
   if (target) {
     const acc = accountService.findAccountByStoreParam(target);
@@ -137,10 +188,11 @@ function resolveInitialStoreIdSync(): string {
   const session = accountService.getCurrentSession();
   const savedCeo = getSavedCeoOpenState();
   const savedSuper = getSavedSuperAdminOpenState();
-  if (session?.storeId && (savedCeo === true || savedSuper === true || !target)) {
+  if (session?.storeId && (savedCeo === true || savedSuper === true || (!target && session.storeId !== 'master_admin'))) {
     return session.storeId;
   }
-  return getSavedActiveStoreId();
+  const savedActive = getSavedActiveStoreId();
+  return savedActive === 'master_admin' ? 'default_store' : savedActive;
 }
 
 export default function App() {
@@ -155,17 +207,29 @@ export default function App() {
   // Navigation view: 'landing' vs 'menu' (Customer shopping screen) vs 'login' (Dedicated login screen)
   const [currentView, setCurrentView] = useState<'landing' | 'menu' | 'login'>(() => {
     try {
-      const urlParams = new URLSearchParams(window.location.search);
-      const view = urlParams.get('view');
-      const hash = typeof window !== 'undefined' ? window.location.hash.toLowerCase() : '';
-      const pathname = typeof window !== 'undefined' ? window.location.pathname.toLowerCase().replace(/\/$/, '') : '';
+      const { isCliente, isLogin, isRegister, isCeo } = isExplicitClienteLocation();
       const savedNavView = getSavedAppView();
       const savedCeo = getSavedCeoOpenState();
       const savedSuper = getSavedSuperAdminOpenState();
       const session = accountService.getCurrentSession();
       const storeTarget = extractStoreTargetFromLocation();
 
-      // Se CEO ou SuperAdmin já estava com painel aberto nesta aba, mantém no painel ao atualizar
+      // 1. Link compartilhado da loja (/nome-da-loja) ou rota explícita de cardápio do cliente
+      if (storeTarget || isCliente) {
+        return 'menu';
+      }
+
+      // 2. Rota de login ou cadastro explícita
+      if (isLogin || isRegister) {
+        return 'login';
+      }
+
+      // 3. Rota explícita de CEO / Admin
+      if (isCeo) {
+        return session ? 'menu' : 'login';
+      }
+
+      // 4. Se CEO ou SuperAdmin já estava com painel aberto nesta aba, mantém no painel ao atualizar
       if (
         (savedCeo === true && session && (session.role === 'store_admin' || accountService.isImpersonating())) ||
         (savedSuper === true && session?.role === 'super_admin')
@@ -173,49 +237,14 @@ export default function App() {
         return 'menu';
       }
 
-      // 1. Rota de login explícita
-      if (
-        view === 'login' ||
-        view === 'entrar' ||
-        view === 'cadastro' ||
-        view === 'registrar' ||
-        view === 'register' ||
-        pathname === '/login' ||
-        pathname === '/entrar' ||
-        pathname === '/cadastro' ||
-        pathname === '/registrar' ||
-        hash === '#login'
-      ) {
-        return 'login';
-      }
-
-      // 2. Rota de cliente / cardápio / admin explícita OU link direto da loja (/nome-da-loja ou ?store=...)
-      if (
-        storeTarget ||
-        view === 'cliente' ||
-        view === 'cardapio' ||
-        view === 'menu' ||
-        view === 'ceo' ||
-        view === 'admin' ||
-        pathname === '/cliente' ||
-        pathname === '/cardapio' ||
-        pathname === '/menu' ||
-        pathname === '/ceo' ||
-        pathname === '/admin' ||
-        hash.includes('cardapio') ||
-        hash.includes('admin')
-      ) {
-        return 'menu';
-      }
-
-      // 3. Se o usuário já estava navegando nesta aba e atualizou com F5
+      // 5. Se o usuário já estava navegando nesta aba e atualizou com F5
       if (savedNavView === 'menu' || savedNavView === 'login' || savedNavView === 'landing') {
         return savedNavView;
       }
     } catch {
       // fallback
     }
-    // 4. Ao entrar no site pela primeira vez, sempre entra automaticamente na Landing Page
+    // 6. Ao entrar no site pela primeira vez, sempre entra automaticamente na Landing Page
     return 'landing';
   });
 
@@ -267,16 +296,11 @@ export default function App() {
   const [isSuperAdminModalOpen, setIsSuperAdminModalOpen] = useState<boolean>(() => {
     try {
       const storeTarget = extractStoreTargetFromLocation();
-      if (storeTarget) return false;
-      const urlParams = new URLSearchParams(window.location.search);
-      const view = urlParams.get('view');
-      const pathname = window.location.pathname.toLowerCase().replace(/\/$/, '');
+      const { isCliente, isLogin, isRegister, isCeo } = isExplicitClienteLocation();
+      if (storeTarget || isCliente || isLogin || isRegister) return false;
       const session = accountService.getCurrentSession();
       const savedSuper = getSavedSuperAdminOpenState();
-      if (
-        session?.role === 'super_admin' &&
-        (view === 'ceo' || view === 'admin' || pathname === '/ceo' || pathname === '/admin' || savedSuper === true)
-      ) {
+      if (session?.role === 'super_admin' && (isCeo || savedSuper === true)) {
         return true;
       }
     } catch {}
@@ -347,19 +371,13 @@ export default function App() {
   const [isCeoModalOpen, setIsCeoModalOpen] = useState<boolean>(() => {
     try {
       const storeTarget = extractStoreTargetFromLocation();
-      if (storeTarget) return false;
-      const urlParams = new URLSearchParams(window.location.search);
-      const view = urlParams.get('view');
-      const hash = typeof window !== 'undefined' ? window.location.hash.toLowerCase() : '';
-      const pathname = typeof window !== 'undefined' ? window.location.pathname.toLowerCase().replace(/\/$/, '') : '';
+      const { isCliente, isLogin, isRegister, isCeo } = isExplicitClienteLocation();
+      if (storeTarget || isCliente || isLogin || isRegister) return false;
       const session = accountService.getCurrentSession();
       const savedCeo = getSavedCeoOpenState();
 
       if (session && (session.role === 'store_admin' || accountService.isImpersonating())) {
-        if (view === 'ceo' || view === 'admin' || pathname === '/ceo' || pathname === '/admin' || hash.includes('admin')) {
-          return true;
-        }
-        if (savedCeo === true) {
+        if (isCeo || savedCeo === true) {
           return true;
         }
       }
@@ -473,46 +491,29 @@ export default function App() {
     const syncRouteFromUrl = () => {
       try {
         const urlParams = new URLSearchParams(window.location.search);
-        const view = urlParams.get('view');
+        const view = (urlParams.get('view') || '').toLowerCase();
         const pathname = window.location.pathname.toLowerCase().replace(/\/$/, '');
 
-        const isLogin =
-          view === 'login' ||
-          view === 'entrar' ||
-          pathname === '/login' ||
-          pathname === '/entrar';
-
-        const isRegister =
-          view === 'cadastro' ||
-          view === 'registrar' ||
-          view === 'register' ||
-          pathname === '/cadastro' ||
-          pathname === '/registrar';
-
-        const isCeoRoute =
-          view === 'ceo' ||
-          view === 'admin' ||
-          pathname === '/ceo' ||
-          pathname === '/admin' ||
-          pathname.startsWith('/admin/');
-
-        const isClienteRoute =
-          view === 'cliente' ||
-          view === 'cardapio' ||
-          view === 'menu' ||
-          pathname === '/cliente' ||
-          pathname === '/cardapio' ||
-          pathname === '/menu';
+        const {
+          isLogin,
+          isRegister,
+          isCeo: isCeoRoute,
+          isCliente: isClienteRoute,
+          isDemo: isDemoRoute,
+        } = isExplicitClienteLocation();
 
         const storeTarget = extractStoreTargetFromLocation();
         const session = accountService.getCurrentSession();
-        const lastStore = localStorage.getItem('cardapp_last_store_id');
+        let lastStore: string | null = null;
+        try {
+          lastStore = localStorage.getItem('cardapp_last_store_id');
+        } catch {}
 
         const savedView = getSavedAppView();
         const savedCeo = getSavedCeoOpenState();
         const savedSuperAdmin = getSavedSuperAdminOpenState();
 
-        // Link compartilhado da loja (/nome-da-loja ou ?store=... / ?loja=...) tem prioridade absoluta para abrir o cardápio do cliente
+        // 1. Link compartilhado da loja (/nome-da-loja ou ?store=... / ?loja=...) tem prioridade absoluta para abrir o cardápio do cliente
         if (storeTarget) {
           setCurrentView('menu');
           setIsCeoModalOpen(false);
@@ -566,12 +567,7 @@ export default function App() {
 
           (async () => {
             try {
-              let resolved = await storageService.resolveStoreTarget(storeTarget);
-              if (!resolved) {
-                // Tenta uma segunda vez com pequeno delay caso o servidor ou rede estejam aquecendo
-                await new Promise((r) => setTimeout(r, 600));
-                resolved = await storageService.resolveStoreTarget(storeTarget);
-              }
+              const resolved = await storageService.resolveStoreTarget(storeTarget);
               if (!isMounted) return;
 
               const resolvedStoreId =
@@ -584,7 +580,10 @@ export default function App() {
                 return;
               }
 
-              const hasLocalBefore = Boolean(localStorage.getItem(`cardapp_settings_${resolvedStoreId}`));
+              let hasLocalBefore = false;
+              try {
+                hasLocalBefore = Boolean(localStorage.getItem(`cardapp_settings_${resolvedStoreId}`));
+              } catch {}
 
               if (resolved?.fromServer || hasLocalBefore) {
                 storageService.setStoreId(resolvedStoreId, resolved?.storeName);
@@ -640,9 +639,84 @@ export default function App() {
           return;
         }
 
-        // Se tentar acessar rota de CEO/Admin sem estar autenticado, redireciona estritamente para o login
+        // 2. Rotas explícitas de Cardápio / Cliente / Demo têm prioridade sobre qualquer modal salvo (CEO/Admin)
+        if (isClienteRoute) {
+          clearAdminModalOpenStates();
+          setIsCeoModalOpen(false);
+          setIsSuperAdminModalOpen(false);
+          setIsLoginModalOpen(false);
+          setIsResolvingStore(false);
+          setStoreResolveError(null);
+
+          const sessionStoreId =
+            session?.storeId && session.storeId !== 'master_admin' && session.storeId !== 'default_store'
+              ? session.storeId
+              : '';
+          const validLastStore =
+            lastStore && lastStore !== 'master_admin' ? lastStore : '';
+          const targetId = isDemoRoute ? 'default_store' : sessionStoreId || validLastStore || 'default_store';
+
+          if (targetId === 'default_store') {
+            storageService.setDemoMenuData({
+              ...INITIAL_SETTINGS,
+              phoneWhatsapp: '',
+            });
+          } else {
+            storageService.setStoreId(
+              targetId,
+              session?.storeId === targetId ? session.storeName : undefined,
+              session?.storeId === targetId ? session.phoneWhatsapp : undefined
+            );
+          }
+
+          const prods = storageService.getProducts();
+          setProducts(prods);
+          setOrders(storageService.getOrders());
+          setCategories(storageService.getCategories());
+          setSettings(storageService.getSettings());
+          setActiveOrderId(storageService.getActiveOrderId());
+          hydrateClientUiForStore(targetId, prods);
+          setCurrentView('menu');
+          saveAppView('menu');
+
+          if (targetId !== 'default_store' && targetId !== 'master_admin') {
+            storageService.loadStoreFromFirestoreOnce(targetId).then((found) => {
+              if (!isMounted || !found) return;
+              setProducts(storageService.getProducts());
+              setOrders(storageService.getOrders());
+              setCategories(storageService.getCategories());
+              setSettings(storageService.getSettings());
+              setActiveOrderId(storageService.getActiveOrderId());
+            });
+          }
+          return;
+        }
+
+        // 3. Rotas explícitas de login e cadastro
+        if (isRegister) {
+          setIsResolvingStore(false);
+          setIsCeoModalOpen(false);
+          setIsSuperAdminModalOpen(false);
+          setLoginModalMode('register');
+          setCurrentView('login');
+          setIsLoginModalOpen(true);
+          return;
+        }
+        if (isLogin) {
+          setIsResolvingStore(false);
+          setIsCeoModalOpen(false);
+          setIsSuperAdminModalOpen(false);
+          setLoginModalMode('login');
+          setCurrentView('login');
+          setIsLoginModalOpen(true);
+          return;
+        }
+
+        // 4. Se tentar acessar rota de CEO/Admin sem estar autenticado, redireciona estritamente para o login
         if (isCeoRoute && !session) {
           setIsResolvingStore(false);
+          setIsCeoModalOpen(false);
+          setIsSuperAdminModalOpen(false);
           setLoginModalMode('login');
           setCurrentView('login');
           setIsLoginModalOpen(true);
@@ -652,7 +726,7 @@ export default function App() {
           return;
         }
 
-        // Se o lojista estava com o painel CEO aberto nesta aba (somente se não for link de loja compartilhado)
+        // 5. Se o lojista estava com o painel CEO aberto nesta aba (ou acessou ?view=ceo)
         if (
           (savedCeo === true && session && (session.role === 'store_admin' || accountService.isImpersonating())) ||
           (isCeoRoute && session && session.role !== 'super_admin')
@@ -686,7 +760,7 @@ export default function App() {
           return;
         }
 
-        // Se o SuperAdmin estava com o painel aberto nesta aba
+        // 6. Se o SuperAdmin estava com o painel aberto nesta aba
         if (session && session.role === 'super_admin' && (isCeoRoute || savedSuperAdmin === true)) {
           setIsResolvingStore(false);
           storageService.setStoreId(session.storeId, session.storeName, session.phoneWhatsapp);
@@ -700,23 +774,7 @@ export default function App() {
           return;
         }
 
-        // Rotas explícitas de login e cadastro têm prioridade quando nenhum painel está aberto
-        if (isRegister) {
-          setIsResolvingStore(false);
-          setLoginModalMode('register');
-          setCurrentView('login');
-          setIsLoginModalOpen(true);
-          return;
-        }
-        if (isLogin) {
-          setIsResolvingStore(false);
-          setLoginModalMode('login');
-          setCurrentView('login');
-          setIsLoginModalOpen(true);
-          return;
-        }
-
-        // Sem loja específica na URL: página inicial (Landing) na primeira visita
+        // 7. Sem loja específica na URL: página inicial (Landing) na primeira visita
         if (!view && (!pathname || pathname === '/') && !window.location.hash && !savedView) {
           setIsResolvingStore(false);
           setCurrentView('landing');
@@ -731,9 +789,9 @@ export default function App() {
           setCurrentView('login');
           setIsLoginModalOpen(true);
           return;
-        } else if (isClienteRoute || view === 'cardapio' || view === 'menu' || savedView === 'menu') {
+        } else if (savedView === 'menu') {
           setIsResolvingStore(false);
-          const targetId = lastStore || 'default_store';
+          const targetId = lastStore && lastStore !== 'master_admin' ? lastStore : 'default_store';
           storageService.setStoreId(targetId);
           const prods = storageService.getProducts();
           setProducts(prods);
@@ -1300,18 +1358,20 @@ export default function App() {
   // Navigation handlers
   const handleOpenDemoMenu = () => {
     clearAdminModalOpenStates();
+    setIsCeoModalOpen(false);
+    setIsSuperAdminModalOpen(false);
+    setIsLoginModalOpen(false);
+    setIsResolvingStore(false);
+    setStoreResolveError(null);
     storageService.setAuthContext(null, 'default_store');
-    storageService.setStoreId('default_store');
     const demoSettings: StoreSettings = {
       ...INITIAL_SETTINGS,
       phoneWhatsapp: '',
     };
-    localStorage.setItem(storageService.getProductsKey(), JSON.stringify(INITIAL_PRODUCTS));
-    localStorage.setItem(storageService.getCategoriesKey(), JSON.stringify(INITIAL_CATEGORIES));
-    localStorage.setItem(storageService.getSettingsKey(), JSON.stringify(demoSettings));
+    storageService.setDemoMenuData(demoSettings);
     setProducts(INITIAL_PRODUCTS);
     setCategories(INITIAL_CATEGORIES);
-    setSettings(demoSettings);
+    setSettings(storageService.getSettings());
     setCurrentUser(null);
     hydratedStoreRef.current = 'default_store';
     setActiveStoreId('default_store');
@@ -1321,7 +1381,10 @@ export default function App() {
     saveClientStep('default_store', 1);
     setCurrentView('menu');
     setShowSplash(true);
-    localStorage.setItem('cardapp_last_view', 'menu');
+    saveAppView('menu');
+    try {
+      localStorage.setItem('cardapp_last_view', 'menu');
+    } catch {}
     try {
       window.history.replaceState({}, '', '/?view=cardapio');
     } catch {
@@ -1345,6 +1408,12 @@ export default function App() {
     setCategories(storageService.getCategories());
     setSettings(storageService.getSettings());
     setIsLoginModalOpen(false);
+    setIsResolvingStore(false);
+    setStoreResolveError(null);
+
+    if (user.storeId && user.storeId !== 'default_store' && user.storeId !== 'master_admin') {
+      storageService.syncStoreToServer(user.storeId).catch(() => {});
+    }
 
     if (user.role === 'super_admin') {
       saveSuperAdminOpenState(true);
@@ -1421,8 +1490,10 @@ export default function App() {
     setExplicitLoginModeOverride('login');
     storageService.setAuthContext(null, 'default_store');
     setCurrentUser(null);
-    localStorage.removeItem('cardapp_last_view');
-    localStorage.removeItem('cardapp_last_store_id');
+    try {
+      localStorage.removeItem('cardapp_last_view');
+      localStorage.removeItem('cardapp_last_store_id');
+    } catch {}
     storageService.setStoreId('default_store');
     hydratedStoreRef.current = 'default_store';
     setActiveStoreId('default_store');
@@ -1458,8 +1529,13 @@ export default function App() {
     clearAdminModalOpenStates();
     setIsCeoModalOpen(false);
     setIsSuperAdminModalOpen(false);
+    setIsResolvingStore(false);
+    setStoreResolveError(null);
     setCurrentView('landing');
-    localStorage.removeItem('cardapp_last_view');
+    saveAppView('landing');
+    try {
+      localStorage.removeItem('cardapp_last_view');
+    } catch {}
     try {
       window.history.pushState({}, '', '/');
     } catch {
@@ -1946,7 +2022,22 @@ export default function App() {
           onClose={() => {
             saveCeoOpenState(false);
             setIsCeoModalOpen(false);
-            localStorage.setItem('cardapp_last_view', 'menu');
+            setIsResolvingStore(false);
+            setStoreResolveError(null);
+            saveAppView('menu');
+            try {
+              localStorage.setItem('cardapp_last_view', 'menu');
+            } catch {}
+            try {
+              if (
+                window.location.search.includes('view=ceo') ||
+                window.location.search.includes('view=admin') ||
+                window.location.pathname.toLowerCase().replace(/\/$/, '') === '/ceo' ||
+                window.location.pathname.toLowerCase().replace(/\/$/, '') === '/admin'
+              ) {
+                window.history.replaceState({}, '', '/?view=cardapio');
+              }
+            } catch {}
           }}
           products={products}
           orders={orders}
@@ -1963,8 +2054,51 @@ export default function App() {
           onSwitchToClientView={() => {
             saveCeoOpenState(false);
             setIsCeoModalOpen(false);
+            setIsSuperAdminModalOpen(false);
+            setIsResolvingStore(false);
+            setStoreResolveError(null);
+            const targetStoreId =
+              currentUser?.storeId && currentUser.storeId !== 'master_admin'
+                ? currentUser.storeId
+                : activeStoreId && activeStoreId !== 'master_admin'
+                ? activeStoreId
+                : 'default_store';
+            storageService.setStoreId(
+              targetStoreId,
+              currentUser?.storeName,
+              currentUser?.phoneWhatsapp
+            );
+            const latestProducts = storageService.getProducts();
+            setProducts(latestProducts);
+            setOrders(storageService.getOrders());
+            setCategories(storageService.getCategories());
+            setSettings(storageService.getSettings());
+            setActiveOrderId(storageService.getActiveOrderId());
+            setActiveStoreId(targetStoreId);
+            hydratedStoreRef.current = targetStoreId;
+            saveActiveStoreSession(targetStoreId);
+            if (cartItems.length === 0) {
+              setCurrentStep(1);
+              saveClientStep(targetStoreId, 1);
+            }
             setCurrentView('menu');
-            localStorage.setItem('cardapp_last_view', 'menu');
+            saveAppView('menu');
+            try {
+              localStorage.setItem('cardapp_last_view', 'menu');
+            } catch {}
+            try {
+              if (
+                window.location.search.includes('view=ceo') ||
+                window.location.search.includes('view=admin') ||
+                window.location.pathname.toLowerCase().replace(/\/$/, '') === '/ceo' ||
+                window.location.pathname.toLowerCase().replace(/\/$/, '') === '/admin'
+              ) {
+                window.history.replaceState({}, '', '/?view=cardapio');
+              }
+            } catch {}
+            if (targetStoreId !== 'default_store' && targetStoreId !== 'master_admin') {
+              storageService.syncStoreToServer(targetStoreId).catch(() => {});
+            }
           }}
           onLogout={handleLogout}
           isAdminImpersonating={accountService.isImpersonating()}
@@ -1979,7 +2113,18 @@ export default function App() {
           onClose={() => {
             saveSuperAdminOpenState(false);
             setIsSuperAdminModalOpen(false);
-            localStorage.setItem('cardapp_last_view', 'menu');
+            saveAppView('menu');
+            try {
+              localStorage.setItem('cardapp_last_view', 'menu');
+            } catch {}
+            try {
+              if (
+                window.location.search.includes('view=admin') ||
+                window.location.pathname.toLowerCase().replace(/\/$/, '') === '/admin'
+              ) {
+                window.history.replaceState({}, '', '/?view=cardapio');
+              }
+            } catch {}
           }}
           currentUser={currentUser}
           onLogout={handleLogout}

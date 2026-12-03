@@ -11,6 +11,7 @@ export const RESERVED_ROUTE_SLUGS = new Set([
   'cliente',
   'cardapio',
   'menu',
+  'demo',
   'landing',
   'api',
   'assets',

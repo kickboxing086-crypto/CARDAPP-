@@ -1,1 +1,59 @@
-{}
+{
+  "store_test_123": {
+    "storeId": "store_test_123",
+    "storeName": "Pizzaria Teste",
+    "slug": "pizzaria-teste",
+    "previousSlugs": [
+      "pizzaria-teste"
+    ],
+    "settings": {
+      "storeName": "Pizzaria Teste",
+      "tagline": "Cardápio Digital exclusivo com atendimento rápido e prático",
+      "logoBase64": "",
+      "instagramHandle": "",
+      "phoneWhatsapp": "",
+      "address": "",
+      "isOpen": true,
+      "deliveryFee": 6.5,
+      "estimatedDeliveryTime": "30 - 45 min",
+      "pixKey": "",
+      "pixKeyType": "email",
+      "minOrderValue": 20,
+      "serviceModes": {
+        "allowDelivery": true,
+        "allowRetirada": true,
+        "allowMesa": true
+      },
+      "paymentMethods": {
+        "allowPix": true,
+        "allowCreditCard": true,
+        "allowDebitCard": true,
+        "allowCash": true
+      },
+      "deliveryNeighborhoods": [],
+      "tables": [
+        "Mesa 01",
+        "Mesa 02",
+        "Mesa 03",
+        "Mesa 04",
+        "Mesa 05",
+        "Mesa 06",
+        "Mesa 07",
+        "Mesa 08",
+        "Mesa 09",
+        "Mesa 10"
+      ],
+      "themeColor": "#F59E0B",
+      "themeSurface": "claro",
+      "operatingHours": {}
+    },
+    "categories": [
+      {
+        "id": "todos",
+        "name": "Todos os itens"
+      }
+    ],
+    "products": [],
+    "updatedAt": "2026-12-03T15:01:23.811Z"
+  }
+}

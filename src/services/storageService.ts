@@ -381,16 +381,11 @@ export const storageService = {
           proof: writeKey,
           updatedAt: serverTimestamp(),
         });
-        if (validSlug) {
-          batch.set(doc(db, 'storeSlugs', slug), {
-            slug,
-            storeId: cleanId,
-            storeName: resolvedName.slice(0, 120),
-            updatedAt: serverTimestamp(),
-          });
-        }
         await batch.commit();
         knownCloudStoreRoots.add(cleanId);
+        if (validSlug) {
+          this.syncStoreSlug(cleanId, resolvedName).catch(() => {});
+        }
         return true;
       }
 
@@ -441,19 +436,10 @@ export const storageService = {
           updatedAt: serverTimestamp(),
         });
       }
-      if (validSlug) {
-        batch.set(
-          doc(db, 'storeSlugs', slug),
-          {
-            slug,
-            storeId: cleanId,
-            storeName: resolvedName.slice(0, 120),
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
-      }
       await batch.commit();
+      if (validSlug) {
+        this.syncStoreSlug(cleanId, resolvedName).catch(() => {});
+      }
       return true;
     } catch (err) {
       logStructuredFirestoreIssue(err, OperationType.WRITE, `stores/${cleanId}`);
@@ -517,22 +503,39 @@ export const storageService = {
     if (!slug || slug.length < 2 || slug === 'minha-loja' || slug === 'cardapp-digital') {
       return;
     }
-    await this.commitStoreBatch(
-      cleanId,
-      (batch) => {
-        batch.set(
-          doc(db, 'storeSlugs', slug),
-          {
-            slug,
-            storeId: cleanId,
-            storeName: cleanName.slice(0, 120),
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
-      },
-      { ensureRoot: true, storeName: cleanName, pathForError: `storeSlugs/${slug}` }
-    );
+    try {
+      let targetSlug = slug;
+      const existingSnap = await getDoc(doc(db, 'storeSlugs', slug));
+      if (existingSnap.exists()) {
+        const existingOwnerStoreId = (existingSnap.data() as { storeId?: string })?.storeId;
+        if (existingOwnerStoreId && existingOwnerStoreId !== cleanId) {
+          const idSuffix = cleanId.replace(/[^a-z0-9]/gi, '').slice(-4).toLowerCase() || '2';
+          targetSlug = `${slug.slice(0, 72)}-${idSuffix}`;
+          const suffixSnap = await getDoc(doc(db, 'storeSlugs', targetSlug));
+          if (suffixSnap.exists() && (suffixSnap.data() as { storeId?: string })?.storeId !== cleanId) {
+            return;
+          }
+        }
+      }
+      await this.commitStoreBatch(
+        cleanId,
+        (batch) => {
+          batch.set(
+            doc(db, 'storeSlugs', targetSlug),
+            {
+              slug: targetSlug,
+              storeId: cleanId,
+              storeName: (cleanName || 'Minha Loja').slice(0, 120),
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+        },
+        { ensureRoot: false, storeName: cleanName, pathForError: `storeSlugs/${targetSlug}` }
+      );
+    } catch {
+      // ignore slug collision without blocking store creation
+    }
   },
 
   async syncAllStoreDataToFirestore(storeId?: string, storeName?: string): Promise<boolean> {
@@ -731,75 +734,102 @@ export const storageService = {
       ].filter((c) => Boolean(c) && c.length >= 2 && c !== 'minha-loja'))
     );
 
-    // 1. Tentar obter dados diretamente do servidor backend (rápido, cross-device instantâneo)
-    for (const candidate of candidates) {
+    const hydrateServerPayload = (s: any): { storeId: string; storeName?: string; fromServer: true } => {
+      if (s.settings) {
+        const normalized = normalizeStoreSettings({
+          ...s.settings,
+          storeName: s.settings.storeName || s.storeName || 'Minha Loja',
+        });
+        const isPendingSettings = Boolean(this.getPendingSettingsTimestamp(s.storeId));
+        let localSettingsTs = 0;
+        try {
+          const existing =
+            inMemorySettingsByStore[s.storeId] ||
+            (() => {
+              const raw = localStorage.getItem(`cardapp_settings_${s.storeId}`);
+              return raw ? (JSON.parse(raw) as StoreSettings) : null;
+            })();
+          if (existing?.updatedAt) {
+            localSettingsTs = Date.parse(existing.updatedAt) || 0;
+          }
+        } catch {}
+        const remoteSettingsTs = normalized?.updatedAt ? Date.parse(normalized.updatedAt) || 0 : 0;
+        if (!isPendingSettings && (!inMemorySettingsByStore[s.storeId] || localSettingsTs <= remoteSettingsTs)) {
+          inMemorySettingsByStore[s.storeId] = normalized;
+          safeSetLocalStorage(`cardapp_settings_${s.storeId}`, JSON.stringify(normalized));
+        }
+      }
+      if (Array.isArray(s.categories) && s.categories.length > 0 && !this.getPendingCategoriesTimestamp(s.storeId)) {
+        inMemoryCategoriesByStore[s.storeId] = s.categories;
+        safeSetLocalStorage(`cardapp_categories_${s.storeId}`, JSON.stringify(s.categories));
+      }
+      if (Array.isArray(s.products)) {
+        const merged = this.mergeProductsWithLocal(s.storeId, s.products, {
+          preserveMissingLocal: true,
+        });
+        inMemoryProductsByStore[s.storeId] = merged;
+        safeSetLocalStorage(`cardapp_products_${s.storeId}`, JSON.stringify(merged));
+      }
+      this.notifyChange();
+      return { storeId: s.storeId, storeName: s.storeName, fromServer: true };
+    };
+
+    const primaryCandidate = candidates[0] || clean;
+    const isValidDocId = /^[a-zA-Z0-9_-]{1,140}$/.test(clean);
+
+    // 1. Consulta em paralelo: backend (com fallback REST público) + Firestore storeSlugs + Firestore stores
+    const [serverAttempt, slugAttempt, storeDocAttempt] = await Promise.allSettled([
+      fetch(`/api/stores/${encodeURIComponent(primaryCandidate)}`).then(async (res) => {
+        if (!res.ok) return null;
+        const data = await res.json();
+        return data?.success && data?.store?.storeId ? data.store : null;
+      }),
+      slug && slug.length >= 2
+        ? getDoc(doc(db, 'storeSlugs', slug)).then((snap) =>
+            snap.exists() ? (snap.data() as { storeId?: string; storeName?: string }) : null
+          )
+        : Promise.resolve(null),
+      isValidDocId
+        ? getDoc(doc(db, 'stores', clean)).then((snap) =>
+            snap.exists()
+              ? { storeId: snap.id, storeName: (snap.data() as { storeName?: string })?.storeName }
+              : null
+          )
+        : Promise.resolve(null),
+    ]);
+
+    if (serverAttempt.status === 'fulfilled' && serverAttempt.value) {
+      return hydrateServerPayload(serverAttempt.value);
+    }
+
+    // Caso o primeiro candidato difira dos demais (ex: espaço ou maiúsculas), tenta os restantes no servidor
+    for (const candidate of candidates.slice(1)) {
       try {
         const serverRes = await fetch(`/api/stores/${encodeURIComponent(candidate)}`);
         if (serverRes.ok) {
           const data = await serverRes.json();
           if (data.success && data.store?.storeId) {
-            const s = data.store;
-            if (s.settings) {
-              const normalized = normalizeStoreSettings({
-                ...s.settings,
-                storeName: s.settings.storeName || s.storeName || 'Minha Loja',
-              });
-              const isPendingSettings = Boolean(this.getPendingSettingsTimestamp(s.storeId));
-              let localSettingsTs = 0;
-              try {
-                const existing =
-                  inMemorySettingsByStore[s.storeId] ||
-                  (() => {
-                    const raw = localStorage.getItem(`cardapp_settings_${s.storeId}`);
-                    return raw ? (JSON.parse(raw) as StoreSettings) : null;
-                  })();
-                if (existing?.updatedAt) {
-                  localSettingsTs = Date.parse(existing.updatedAt) || 0;
-                }
-              } catch {}
-              const remoteSettingsTs = normalized?.updatedAt ? Date.parse(normalized.updatedAt) || 0 : 0;
-              if (!isPendingSettings && (!inMemorySettingsByStore[s.storeId] || localSettingsTs <= remoteSettingsTs)) {
-                inMemorySettingsByStore[s.storeId] = normalized;
-                safeSetLocalStorage(`cardapp_settings_${s.storeId}`, JSON.stringify(normalized));
-              }
-            }
-            if (Array.isArray(s.categories) && s.categories.length > 0 && !this.getPendingCategoriesTimestamp(s.storeId)) {
-              inMemoryCategoriesByStore[s.storeId] = s.categories;
-              safeSetLocalStorage(`cardapp_categories_${s.storeId}`, JSON.stringify(s.categories));
-            }
-            if (Array.isArray(s.products)) {
-              const merged = this.mergeProductsWithLocal(s.storeId, s.products, {
-                preserveMissingLocal: true,
-              });
-              inMemoryProductsByStore[s.storeId] = merged;
-              safeSetLocalStorage(`cardapp_products_${s.storeId}`, JSON.stringify(merged));
-            }
-            this.notifyChange();
-            return { storeId: s.storeId, storeName: s.storeName, fromServer: true };
+            return hydrateServerPayload(data.store);
           }
         }
       } catch {}
     }
 
-    if (slug && slug.length >= 2) {
-      try {
-        const slugSnap = await getDoc(doc(db, 'storeSlugs', slug));
-        if (slugSnap.exists()) {
-          const data = slugSnap.data() as { storeId?: string; storeName?: string };
-          if (data?.storeId) {
-            return { storeId: data.storeId, storeName: data.storeName, fromServer: false };
-          }
-        }
-      } catch {}
+    if (slugAttempt.status === 'fulfilled' && slugAttempt.value?.storeId) {
+      return {
+        storeId: slugAttempt.value.storeId,
+        storeName: slugAttempt.value.storeName,
+        fromServer: false,
+      };
     }
 
-    try {
-      const storeSnap = await getDoc(doc(db, 'stores', clean));
-      if (storeSnap.exists()) {
-        const data = storeSnap.data() as { storeName?: string };
-        return { storeId: storeSnap.id, storeName: data?.storeName, fromServer: false };
-      }
-    } catch {}
+    if (storeDocAttempt.status === 'fulfilled' && storeDocAttempt.value?.storeId) {
+      return {
+        storeId: storeDocAttempt.value.storeId,
+        storeName: storeDocAttempt.value.storeName,
+        fromServer: false,
+      };
+    }
 
     // Fallback local (mesmo navegador) caso as configurações da loja ainda estejam apenas no localStorage
     try {
@@ -1007,6 +1037,23 @@ export const storageService = {
     });
 
     return freshSettings;
+  },
+
+  setDemoMenuData(demoSettings: StoreSettings) {
+    this.currentStoreId = 'default_store';
+    inMemoryProductsByStore['default_store'] = INITIAL_PRODUCTS;
+    inMemoryCategoriesByStore['default_store'] = INITIAL_CATEGORIES;
+    inMemorySettingsByStore['default_store'] = normalizeStoreSettings({
+      ...demoSettings,
+      phoneWhatsapp: '',
+    });
+    safeSetLocalStorage('cardapp_products_default_store', JSON.stringify(INITIAL_PRODUCTS));
+    safeSetLocalStorage('cardapp_categories_default_store', JSON.stringify(INITIAL_CATEGORIES));
+    safeSetLocalStorage(
+      'cardapp_settings_default_store',
+      JSON.stringify(inMemorySettingsByStore['default_store'])
+    );
+    this.notifyChange();
   },
 
   subscribe(listener: () => void): () => void {
