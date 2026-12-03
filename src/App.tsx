@@ -4,11 +4,12 @@
  */
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Search, Home, Crown, Lock } from 'lucide-react';
+import { Search, Home, Crown, Lock, Instagram } from 'lucide-react';
 import {
   triggerOrderStatusNotification,
   getStatusNotificationMessage,
-  requestPushPermission,
+  subscribeToBackgroundPush,
+  syncCustomerPushOrderIds,
   playNotificationSound,
 } from './utils/notificationService';
 import {
@@ -41,6 +42,12 @@ import { LoginModal } from './components/LoginModal';
 import { SuperAdminModal } from './components/SuperAdminModal';
 import { InstagramStoreProfile } from './components/InstagramStoreProfile';
 import { PushNotificationBanner } from './components/PushNotificationBanner';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import {
+  getStoreThemeStyle,
+  normalizeHexColor,
+  isDarkPrimaryColor,
+} from './utils/storeTheme';
 import {
   INITIAL_PRODUCTS,
   INITIAL_CATEGORIES,
@@ -370,18 +377,47 @@ export default function App() {
 
   useEffect(() => {
     const cleanName = (settings?.storeName || '').trim();
-    if (
+    const isRealStore =
       currentView === 'menu' &&
       activeStoreId !== 'default_store' &&
       activeStoreId !== 'master_admin' &&
       cleanName &&
-      cleanName !== 'Minha Loja'
-    ) {
-      document.title = `${cleanName} – Cardápio Digital`;
+      cleanName !== 'Minha Loja';
+
+    const setMetaContent = (selector: string, content: string) => {
+      try {
+        const el = document.querySelector(selector);
+        if (el) el.setAttribute('content', content);
+      } catch {}
+    };
+
+    if (isRealStore) {
+      const storeDesc =
+        (settings?.tagline || '').trim() ||
+        (settings?.address
+          ? `${cleanName} • ${settings.address} — Peça online agora.`
+          : `${cleanName} — Faça seu pedido online com praticidade.`);
+      document.title = cleanName;
+      setMetaContent('meta[name="description"]', storeDesc);
+      setMetaContent('meta[name="apple-mobile-web-app-title"]', cleanName);
+      setMetaContent('meta[property="og:title"]', cleanName);
+      setMetaContent('meta[property="og:description"]', storeDesc);
+      setMetaContent('meta[property="og:site_name"]', cleanName);
+      setMetaContent('meta[name="twitter:title"]', cleanName);
+      setMetaContent('meta[name="twitter:description"]', storeDesc);
     } else {
+      const defaultDesc =
+        'Cardápio digital moderno e interativo em amarelo e branco para clientes e painel administrativo completo para o CEO.';
       document.title = 'CARDAPP - Cardápio Digital';
+      setMetaContent('meta[name="description"]', defaultDesc);
+      setMetaContent('meta[name="apple-mobile-web-app-title"]', 'CARDAPP');
+      setMetaContent('meta[property="og:title"]', 'CARDAPP - Cardápio Digital');
+      setMetaContent('meta[property="og:description"]', defaultDesc);
+      setMetaContent('meta[property="og:site_name"]', 'CARDAPP');
+      setMetaContent('meta[name="twitter:title"]', 'CARDAPP - Cardápio Digital');
+      setMetaContent('meta[name="twitter:description"]', defaultDesc);
     }
-  }, [currentView, activeStoreId, settings?.storeName]);
+  }, [currentView, activeStoreId, settings?.storeName, settings?.tagline, settings?.address]);
 
   useEffect(() => {
     if (isResolvingStore || hydratedStoreRef.current !== activeStoreId) return;
@@ -890,6 +926,100 @@ export default function App() {
     return orders.filter((o) => o.status !== 'finalizado').length;
   }, [orders]);
 
+  // Tema visual personalizado da loja (isolado exclusivamente no cardápio do cliente; Landing/Login/SuperAdmin permanecem no amarelo oficial)
+  const storeThemeStyle = useMemo(
+    () => getStoreThemeStyle(settings.themeColor, settings.themeSurface),
+    [settings.themeColor, settings.themeSurface]
+  );
+  const isStoreDarkPrimary = useMemo(
+    () => isDarkPrimaryColor(settings.themeColor),
+    [settings.themeColor]
+  );
+
+  // Atualiza <meta name="theme-color"> dinamicamente conforme a view e a cor da loja
+  useEffect(() => {
+    try {
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) {
+        meta.setAttribute(
+          'content',
+          currentView === 'menu' ? normalizeHexColor(settings.themeColor) : '#F59E0B'
+        );
+      }
+    } catch {}
+  }, [currentView, settings.themeColor]);
+
+  // Sincroniza IDs de pedidos do cliente com a assinatura Push em segundo plano
+  useEffect(() => {
+    if (!activeStoreId || !clientOrderIds.length) return;
+    syncCustomerPushOrderIds(activeStoreId, clientOrderIds).catch(() => {});
+  }, [activeStoreId, clientOrderIds]);
+
+  // Escuta mensagens vindas do Service Worker quando um Push chega ou é clicado
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    const handleSwMessage = async (event: MessageEvent) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'CARDAPP_PUSH_RECEIVED') {
+        if (activeStoreId) {
+          await storageService.syncOrdersFromServer(activeStoreId);
+          setOrders(storageService.getOrders());
+        }
+      } else if (msg.type === 'CARDAPP_NOTIFICATION_CLICKED') {
+        const targetUrl = String(msg.url || '');
+        if (targetUrl.includes('view=ceo') && currentUser && currentUser.role !== 'super_admin') {
+          setIsCeoModalOpen(true);
+        } else if (targetUrl.includes('view=cliente')) {
+          setCurrentView('menu');
+          setCurrentStep(4);
+        }
+        if (activeStoreId) {
+          await storageService.syncOrdersFromServer(activeStoreId);
+          setOrders(storageService.getOrders());
+        }
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+    };
+  }, [activeStoreId, currentUser]);
+
+  // Sincronização de respaldo (polling + visibilitychange) para pedidos ativos / painel CEO
+  useEffect(() => {
+    if (!activeStoreId || activeStoreId === 'master_admin') return;
+    const shouldPollOrder = Boolean(
+      currentView === 'menu' && currentActiveOrder && currentActiveOrder.status !== 'finalizado'
+    );
+    const shouldPollCeo = isCeoModalOpen;
+    if (!shouldPollOrder && !shouldPollCeo) return;
+
+    const runSync = async () => {
+      try {
+        if (shouldPollCeo) {
+          await storageService.syncOrdersFromServer(activeStoreId);
+        } else if (currentActiveOrder) {
+          await storageService.syncSingleOrderStatusFromServer(activeStoreId, currentActiveOrder.id);
+        }
+        setOrders(storageService.getOrders());
+      } catch {}
+    };
+
+    const timer = window.setInterval(runSync, 12000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        runSync();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [activeStoreId, currentView, currentActiveOrder?.id, currentActiveOrder?.status, isCeoModalOpen]);
+
   // Navegação validada pelas 4 etapas do cliente
   const handleNavigateStep = (targetStep: 1 | 2 | 3 | 4) => {
     if (targetStep === 1) {
@@ -1084,12 +1214,13 @@ export default function App() {
       ? { ...latestSettings, phoneWhatsapp: fallbackAccountPhone }
       : latestSettings;
 
-    // Solicita permissão para notificações push no navegador para avisar quando o CEO atualizar
-    try {
-      requestPushPermission();
-    } catch {
-      // ignore
-    }
+    // Solicita permissão e registra assinatura Push real (Service Worker) para avisar mesmo com a tela desligada
+    subscribeToBackgroundPush({
+      storeId: activeStoreId,
+      role: 'customer',
+      orderIds: [newOrder.id, ...clientOrderIds],
+      askPermission: true,
+    }).catch(() => {});
 
     lastActiveOrderStatusRef.current = 'recebido';
     clearClientCart(activeStoreId);
@@ -1353,19 +1484,26 @@ export default function App() {
     <div className="cardapp-rendered-app min-h-screen bg-[#FFFDF7] text-slate-900 flex flex-col font-sans selection:bg-amber-400 selection:text-slate-950">
       {/* Real-time Push Notification Banner (Triggered when CEO updates status) */}
       {pushBanner && (
-        <PushNotificationBanner
-          title={pushBanner.title}
-          message={pushBanner.message}
-          status={pushBanner.status}
-          deliveryType={pushBanner.deliveryType}
-          displayId={pushBanner.displayId}
-          onClose={() => setPushBanner(null)}
-          onViewOrder={() => {
-            setPushBanner(null);
-            setCurrentView('menu');
-            setCurrentStep(4);
-          }}
-        />
+        <div
+          className="store-themed-root"
+          style={storeThemeStyle}
+          data-store-dark-primary={isStoreDarkPrimary ? 'true' : 'false'}
+          data-store-surface={settings.themeSurface || 'claro'}
+        >
+          <PushNotificationBanner
+            title={pushBanner.title}
+            message={pushBanner.message}
+            status={pushBanner.status}
+            deliveryType={pushBanner.deliveryType}
+            displayId={pushBanner.displayId}
+            onClose={() => setPushBanner(null)}
+            onViewOrder={() => {
+              setPushBanner(null);
+              setCurrentView('menu');
+              setCurrentStep(4);
+            }}
+          />
+        </div>
       )}
 
       {/* 1. PORTAL INICIAL DIRETO (VALOR MENSAL + CADASTRO DA LOJA) */}
@@ -1454,12 +1592,18 @@ export default function App() {
       )}
 
       {currentView === 'menu' && !isResolvingStore && !storeResolveError && (
-        <>
-          {/* Welcome Splash Animation in Yellow & White */}
+        <div
+          className="store-themed-root min-h-screen flex flex-col transition-colors"
+          style={storeThemeStyle}
+          data-store-dark-primary={isStoreDarkPrimary ? 'true' : 'false'}
+          data-store-surface={settings.themeSurface || 'claro'}
+        >
+          {/* Welcome Splash Animation */}
           {showSplash && (
             <WelcomeSplash
               storeName={settings.storeName}
               logoBase64={settings.logoBase64}
+              themeColor={settings.themeColor}
               onFinish={() => setShowSplash(false)}
             />
           )}
@@ -1678,17 +1822,32 @@ export default function App() {
                   storageService.setActiveOrderId(id);
                 }}
                 settings={settings}
+                storeId={activeStoreId}
                 onNewOrder={handleStartNewOrder}
               />
             )}
           </main>
 
-          {/* Centered Footer with SF TECNOLOGIA & Discreet Lower Quick Access */}
+          {/* Centered Footer with SF TECNOLOGIA, @Cardapp.us & Install App */}
           <footer className="py-6 px-4 text-center text-xs text-slate-500 border-t border-amber-200/60 bg-white/60">
-            <div className="max-w-md mx-auto space-y-1">
+            <div className="max-w-md mx-auto space-y-2">
               <p className="font-extrabold text-slate-800 font-display">
                 CARD<span className="text-amber-500">APP</span> • {settings.storeName}
               </p>
+
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                <a
+                  href="https://instagram.com/cardapp.us"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100/90 hover:bg-amber-200 text-amber-950 border border-amber-300 text-[11px] font-extrabold transition-colors"
+                >
+                  <Instagram className="w-3.5 h-3.5 text-pink-600" />
+                  <span>Instagram do Cardápio: @Cardapp.us</span>
+                </a>
+                <PWAInstallButton compact label="Instalar App" />
+              </div>
+
               <p className="text-[11px] text-amber-800 font-bold tracking-wide uppercase">
                 Desenvolvido por SF TECNOLOGIA
               </p>
@@ -1698,7 +1857,7 @@ export default function App() {
 
               {/* Discreet Lower Quick Access for CEO / Landing / Login (Apenas quando não for link de loja compartilhado) */}
               {!extractStoreTargetFromLocation() && (
-                <div className="pt-3 flex items-center justify-center gap-3 text-[11px]">
+                <div className="pt-2 flex items-center justify-center gap-3 text-[11px]">
                   <button
                     type="button"
                     onClick={handleGoToLanding}
@@ -1732,45 +1891,52 @@ export default function App() {
               onOpenCart={() => setCurrentStep(2)}
             />
           )}
-        </>
+        </div>
       )}
 
-      {/* PRODUCT CUSTOMIZER MODAL */}
-      <ProductCustomizerModal
-        product={selectedProductForModal}
-        initialQuantity={
-          selectedProductForModal && initialCustomizerDraft?.productId === selectedProductForModal.id
-            ? initialCustomizerDraft.quantity
-            : 1
-        }
-        initialNotes={
-          selectedProductForModal && initialCustomizerDraft?.productId === selectedProductForModal.id
-            ? initialCustomizerDraft.notes
-            : ''
-        }
-        initialComplements={
-          selectedProductForModal && initialCustomizerDraft?.productId === selectedProductForModal.id
-            ? initialCustomizerDraft.selectedComplements
-            : []
-        }
-        onDraftChange={(draft) => {
-          setInitialCustomizerDraft(draft);
-          saveCustomizerDraft(activeStoreId, draft);
-        }}
-        onClose={() => {
-          setSelectedProductForModal(null);
-          setInitialCustomizerDraft(null);
-          saveCustomizerDraft(activeStoreId, null);
-        }}
-        onConfirm={handleAddToCart}
-      />
+      {/* PRODUCT CUSTOMIZER MODAL & STORE INFO SIDEBAR (HERDAM O TEMA DA LOJA) */}
+      <div
+        className="store-themed-root"
+        style={storeThemeStyle}
+        data-store-dark-primary={isStoreDarkPrimary ? 'true' : 'false'}
+        data-store-surface={settings.themeSurface || 'claro'}
+      >
+        <ProductCustomizerModal
+          product={selectedProductForModal}
+          initialQuantity={
+            selectedProductForModal && initialCustomizerDraft?.productId === selectedProductForModal.id
+              ? initialCustomizerDraft.quantity
+              : 1
+          }
+          initialNotes={
+            selectedProductForModal && initialCustomizerDraft?.productId === selectedProductForModal.id
+              ? initialCustomizerDraft.notes
+              : ''
+          }
+          initialComplements={
+            selectedProductForModal && initialCustomizerDraft?.productId === selectedProductForModal.id
+              ? initialCustomizerDraft.selectedComplements
+              : []
+          }
+          onDraftChange={(draft) => {
+            setInitialCustomizerDraft(draft);
+            saveCustomizerDraft(activeStoreId, draft);
+          }}
+          onClose={() => {
+            setSelectedProductForModal(null);
+            setInitialCustomizerDraft(null);
+            saveCustomizerDraft(activeStoreId, null);
+          }}
+          onConfirm={handleAddToCart}
+        />
 
-      {/* STORE INFO SIDEBAR (TOP-LEFT DRAWER) */}
-      <StoreInfoSidebar
-        isOpen={isStoreInfoOpen}
-        onClose={() => setIsStoreInfoOpen(false)}
-        settings={settings}
-      />
+        {/* STORE INFO SIDEBAR (TOP-LEFT DRAWER) */}
+        <StoreInfoSidebar
+          isOpen={isStoreInfoOpen}
+          onClose={() => setIsStoreInfoOpen(false)}
+          settings={settings}
+        />
+      </div>
 
       {/* CEO / STORE OWNER ADMIN MODAL */}
       {isCeoModalOpen && (

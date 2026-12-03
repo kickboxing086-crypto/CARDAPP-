@@ -16,19 +16,29 @@ import {
   Bell,
   BellRing,
   QrCode,
+  Send,
+  Smartphone,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { Order, OrderStatus, StoreSettings } from '../types';
 import { formatCurrency, formatDateTime } from '../utils/formatters';
 import { getOrderWhatsAppUrl, formatOrderDisplayId } from '../utils/comandaFormatter';
 import { generatePixPayload, extractCleanPixKey } from '../utils/pixPayload';
-import { requestPushPermission, playNotificationSound } from '../utils/notificationService';
+import {
+  subscribeToBackgroundPush,
+  getBackgroundPushStatus,
+  sendTestBackgroundPush,
+  playNotificationSound,
+} from '../utils/notificationService';
+import { storageService } from '../services/storageService';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface OrderTrackingStepProps {
   order: Order | null;
   allOrders?: Order[];
   onSelectOrder?: (orderId: string) => void;
   settings: StoreSettings;
+  storeId?: string;
   onNewOrder: () => void;
   onRefresh?: () => void;
 }
@@ -38,14 +48,19 @@ export const OrderTrackingStep: React.FC<OrderTrackingStepProps> = ({
   allOrders = [],
   onSelectOrder,
   settings,
+  storeId,
   onNewOrder,
 }) => {
+  const effectiveStoreId = storeId || storageService.currentStoreId;
   const [copiedId, setCopiedId] = useState(false);
   const [copiedPixCode, setCopiedPixCode] = useState(false);
   const [orderPixQrUrl, setOrderPixQrUrl] = useState('');
   const [notificationsActive, setNotificationsActive] = useState<boolean>(() => {
     return typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted';
   });
+  const [pushSubscribed, setPushSubscribed] = useState<boolean>(false);
+  const [pushLoading, setPushLoading] = useState<boolean>(false);
+  const [pushFeedback, setPushFeedback] = useState<string>('');
 
   const cleanStorePixKey = React.useMemo(
     () => extractCleanPixKey(settings.pixKey || ''),
@@ -96,11 +111,59 @@ export const OrderTrackingStep: React.FC<OrderTrackingStepProps> = ({
     } catch {}
   };
 
+  React.useEffect(() => {
+    let mounted = true;
+    getBackgroundPushStatus(effectiveStoreId, 'customer').then((status) => {
+      if (!mounted) return;
+      setNotificationsActive(status.permission === 'granted');
+      setPushSubscribed(status.subscribed);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [effectiveStoreId, order?.id]);
+
   const handleEnableNotifications = async () => {
-    const perm = await requestPushPermission();
-    if (perm === 'granted') {
-      setNotificationsActive(true);
-      playNotificationSound();
+    setPushLoading(true);
+    setPushFeedback('');
+    try {
+      const targetOrderIds = Array.from(
+        new Set([...(allOrders || []).map((o) => o.id), ...(order?.id ? [order.id] : [])])
+      );
+      const res = await subscribeToBackgroundPush({
+        storeId: effectiveStoreId,
+        role: 'customer',
+        orderIds: targetOrderIds,
+        askPermission: true,
+      });
+      if (res.permission === 'granted') {
+        setNotificationsActive(true);
+        setPushSubscribed(res.subscribed);
+        playNotificationSound();
+        setPushFeedback(
+          res.subscribed
+            ? 'Notificações com tela desligada ativadas para seu pedido!'
+            : res.reason || 'Alertas ativados neste navegador.'
+        );
+      } else {
+        setPushFeedback(
+          res.reason || 'Permita as notificações no navegador para receber avisos com a tela desligada.'
+        );
+      }
+    } finally {
+      setPushLoading(false);
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    setPushFeedback('Enviando alerta em 5 segundos — você pode bloquear a tela para testar...');
+    const res = await sendTestBackgroundPush({
+      storeId: effectiveStoreId,
+      role: 'customer',
+      delaySeconds: 5,
+    });
+    if (!res.success) {
+      setPushFeedback(res.message || 'Ative as notificações primeiro para testar.');
     }
   };
 
@@ -485,16 +548,47 @@ export const OrderTrackingStep: React.FC<OrderTrackingStepProps> = ({
             <button
               type="button"
               onClick={handleEnableNotifications}
+              disabled={pushLoading}
               className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl font-bold text-xs transition-all cursor-pointer ${
-                notificationsActive
+                pushSubscribed
+                  ? 'bg-emerald-50 text-emerald-900 border border-emerald-300'
+                  : notificationsActive
                   ? 'bg-amber-100 text-amber-950 border border-amber-300'
                   : 'bg-amber-400 hover:bg-amber-500 text-slate-950 shadow-xs ring-2 ring-amber-300/50'
               }`}
-              title="Receber alertas sonoros e notificação push quando o status mudar"
+              title="Receber alertas sonoros e notificação push mesmo com a tela desligada"
             >
-              <BellRing className={`w-4 h-4 ${notificationsActive ? 'text-amber-700' : 'text-slate-950 animate-bounce'}`} />
-              <span>{notificationsActive ? 'Alertas Push Ativos' : 'Ativar Alertas na Tela'}</span>
+              <BellRing
+                className={`w-4 h-4 ${
+                  pushSubscribed
+                    ? 'text-emerald-600'
+                    : notificationsActive
+                    ? 'text-amber-700'
+                    : 'text-slate-950 animate-bounce'
+                }`}
+              />
+              <span>
+                {pushLoading
+                  ? 'Ativando Push...'
+                  : pushSubscribed
+                  ? 'Push Tela Desligada Ativo'
+                  : 'Ativar Push (Tela Desligada)'}
+              </span>
             </button>
+
+            {pushSubscribed && (
+              <button
+                type="button"
+                onClick={handleSendTestPush}
+                className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 font-bold text-xs cursor-pointer transition-colors"
+                title="Dispara uma notificação push de teste em 5 segundos"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>Testar (5s)</span>
+              </button>
+            )}
+
+            <PWAInstallButton compact label="Instalar App" />
 
             {whatsappUrl && (
               <a
@@ -509,6 +603,29 @@ export const OrderTrackingStep: React.FC<OrderTrackingStepProps> = ({
             )}
           </div>
         </div>
+
+        {/* Faixa de status das notificações em segundo plano */}
+        {(pushFeedback || !pushSubscribed) && (
+          <div className="mt-4 p-3 rounded-2xl bg-amber-50/80 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-slate-800">
+              <Smartphone className="w-4 h-4 text-amber-700 shrink-0" />
+              <span>
+                {pushFeedback ||
+                  'Ative o Push para receber avisos quando o pedido entrar em preparo, sair para entrega ou chegar, mesmo com a tela desligada.'}
+              </span>
+            </div>
+            {!pushSubscribed && (
+              <button
+                type="button"
+                onClick={handleEnableNotifications}
+                disabled={pushLoading}
+                className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-[11px] shrink-0 cursor-pointer"
+              >
+                {pushLoading ? 'Ativando...' : 'Ativar Agora'}
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Live Status Analysis Stepper */}
         <div className="pt-6">

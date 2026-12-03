@@ -61,12 +61,115 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #FDE047;
+  background: var(--color-amber-300, #FDE047);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #F59E0B;
+  background: var(--color-amber-500, #F59E0B);
 }
+
+/* =====================================================================
+ * TEMA PERSONALIZÁVEL DA LOJA DO CEO (.store-themed-root)
+ * Mantém a Landing, Login e SuperAdmin em Amarelo & Branco oficiais,
+ * permitindo que cada loja use suas próprias cores e estilo de interface.
+ * ===================================================================== */
+.store-themed-root {
+  background-color: var(--store-page-bg, #FFFDF7);
+}
+
+.store-themed-root[data-store-dark-primary="true"] .bg-amber-400,
+.store-themed-root[data-store-dark-primary="true"] .bg-amber-500,
+.store-themed-root[data-store-dark-primary="true"] .bg-amber-600,
+.store-themed-root[data-store-dark-primary="true"] .from-amber-500 {
+  color: var(--store-primary-text, #FFFFFF) !important;
+}
+
+.store-themed-root[data-store-dark-primary="true"] .bg-amber-400 .text-slate-950,
+.store-themed-root[data-store-dark-primary="true"] .bg-amber-400 .text-slate-900,
+.store-themed-root[data-store-dark-primary="true"] .bg-amber-400 .text-slate-800,
+.store-themed-root[data-store-dark-primary="true"] .bg-amber-500 .text-slate-950,
+.store-themed-root[data-store-dark-primary="true"] .bg-amber-500 .text-slate-900,
+.store-themed-root[data-store-dark-primary="true"] .from-amber-500 .text-slate-950 {
+  color: var(--store-primary-text, #FFFFFF) !important;
+}
+
+.store-themed-root[data-store-dark-primary="true"] .bg-slate-950 .text-amber-300,
+.store-themed-root[data-store-dark-primary="true"] .bg-slate-950 .text-amber-400 {
+  color: var(--store-on-dark-accent, #F8FAFC) !important;
+}
+
+/* Estilo de Interface: Suave (fundo e cartões com toque colorido da loja) */
+.store-themed-root[data-store-surface="suave"] {
+  background-color: var(--store-page-bg) !important;
+}
+.store-themed-root[data-store-surface="suave"] header.bg-white,
+.store-themed-root[data-store-surface="suave"] footer {
+  background-color: var(--color-amber-50) !important;
+}
+
+/* Estilo de Interface: Noturno Dark + Cor da Loja */
+.store-themed-root[data-store-surface="escuro"] {
+  background-color: #0B1120 !important;
+  color: #F1F5F9 !important;
+}
+.store-themed-root[data-store-surface="escuro"] header,
+.store-themed-root[data-store-surface="escuro"] footer,
+.store-themed-root[data-store-surface="escuro"] .bg-white,
+.store-themed-root[data-store-surface="escuro"] .bg-\[\#FFFDF7\] {
+  background-color: #161F33 !important;
+  color: #F1F5F9 !important;
+}
+.store-themed-root[data-store-surface="escuro"] .bg-slate-50,
+.store-themed-root[data-store-surface="escuro"] .bg-slate-50\/50,
+.store-themed-root[data-store-surface="escuro"] .bg-slate-100 {
+  background-color: #1E293B !important;
+  color: #E2E8F0 !important;
+}
+.store-themed-root[data-store-surface="escuro"] .bg-amber-50,
+.store-themed-root[data-store-surface="escuro"] .bg-amber-50\/60,
+.store-themed-root[data-store-surface="escuro"] .bg-amber-100,
+.store-themed-root[data-store-surface="escuro"] .bg-amber-100\/70 {
+  background-color: #1E293B !important;
+  color: #F8FAFC !important;
+}
+.store-themed-root[data-store-surface="escuro"] .text-slate-950,
+.store-themed-root[data-store-surface="escuro"] .text-slate-900,
+.store-themed-root[data-store-surface="escuro"] .text-slate-800 {
+  color: #F8FAFC !important;
+}
+.store-themed-root[data-store-surface="escuro"] .text-slate-700,
+.store-themed-root[data-store-surface="escuro"] .text-slate-600 {
+  color: #CBD5E1 !important;
+}
+.store-themed-root[data-store-surface="escuro"] .text-slate-500,
+.store-themed-root[data-store-surface="escuro"] .text-slate-400 {
+  color: #94A3B8 !important;
+}
+.store-themed-root[data-store-surface="escuro"] .text-amber-950,
+.store-themed-root[data-store-surface="escuro"] .text-amber-900,
+.store-themed-root[data-store-surface="escuro"] .text-amber-800,
+.store-themed-root[data-store-surface="escuro"] .text-amber-700 {
+  color: var(--store-on-dark-accent, #FCD34D) !important;
+}
+.store-themed-root[data-store-surface="escuro"] .border-slate-200,
+.store-themed-root[data-store-surface="escuro"] .border-slate-300,
+.store-themed-root[data-store-surface="escuro"] .border-amber-100,
+.store-themed-root[data-store-surface="escuro"] .border-amber-200,
+.store-themed-root[data-store-surface="escuro"] .border-amber-200\/80 {
+  border-color: #334155 !important;
+}
+.store-themed-root[data-store-surface="escuro"] input,
+.store-themed-root[data-store-surface="escuro"] select,
+.store-themed-root[data-store-surface="escuro"] textarea {
+  background-color: #0F172A !important;
+  color: #F8FAFC !important;
+  border-color: #334155 !important;
+}
+.store-themed-root[data-store-surface="escuro"] .bg-amber-400 .text-slate-950,
+.store-themed-root[data-store-surface="escuro"] .bg-amber-400 {
+  color: var(--store-primary-text, #0F172A) !important;
+}
+
 
 @media print {
   @page {

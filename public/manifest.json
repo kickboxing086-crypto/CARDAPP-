@@ -1,15 +1,36 @@
 {
+  "id": "/?view=cliente",
   "short_name": "CARDAPP",
   "name": "CARDAPP - Cardápio Digital",
-  "description": "Cardápio digital moderno e interativo em amarelo e branco para clientes e painel administrativo para o CEO.",
+  "description": "Cardápio digital moderno e interativo com notificações em tempo real para clientes e painel administrativo para o CEO.",
   "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "type": "image/png",
+      "sizes": "192x192",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "maskable"
+    },
     {
       "src": "/favicon.svg",
       "type": "image/svg+xml",
-      "sizes": "192x192 512x512"
+      "sizes": "any",
+      "purpose": "any"
     }
   ],
   "start_url": "/?view=cliente",
+  "scope": "/",
   "background_color": "#FFFDF7",
   "theme_color": "#F59E0B",
   "display": "standalone",

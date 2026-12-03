@@ -128,6 +128,8 @@ export interface StoreOperatingHours {
   sunday?: OperatingHours;
 }
 
+export type StoreInterfaceStyle = 'claro' | 'suave' | 'escuro';
+
 export interface StoreSettings {
   storeName: string;
   tagline: string;
@@ -147,6 +149,8 @@ export interface StoreSettings {
   deliveryNeighborhoods?: NeighborhoodDeliveryFee[];
   tables?: string[];
   fontFamily?: string;
+  themeColor?: string;
+  themeSurface?: StoreInterfaceStyle;
   updatedAt?: string;
 }
 

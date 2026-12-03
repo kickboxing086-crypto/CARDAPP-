@@ -42,6 +42,8 @@ export const INITIAL_SETTINGS: StoreSettings = {
     'Mesa 09',
     'Mesa 10',
   ],
+  themeColor: '#F59E0B',
+  themeSurface: 'claro',
 };
 
 export const INITIAL_CATEGORIES: Category[] = [

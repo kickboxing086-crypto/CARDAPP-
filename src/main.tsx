@@ -3,6 +3,7 @@ import App from './App.tsx';
 import './index.css';
 import { setupZoomLock } from './utils/zoomLock';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { registerServiceWorker } from './utils/notificationService';
 
 // Inicializa e trava o zoom do sistema em proporção adequada de forma segura
 try {
@@ -10,6 +11,9 @@ try {
 } catch (e) {
   console.warn('Zoom lock init bypassed:', e);
 }
+
+// Registra o Service Worker para suportar notificações push mesmo com tela desligada
+registerServiceWorker().catch(() => {});
 
 function renderFatalBootstrapRecovery(errorMessage: string) {
   const root = document.getElementById('root');

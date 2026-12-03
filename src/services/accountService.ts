@@ -98,6 +98,31 @@ export const PLAN_PERIOD_LABELS: Record<PlanTier, string> = {
   vitalicio: 'Vitalício',
 };
 
+const LEGACY_UNTOUCHED_EXTRA_PLAN_SIGNATURES: Record<string, { price: number }> = {
+  plan_trimestral_padrao: { price: 69.90 },
+  plan_semestral_padrao: { price: 129.90 },
+  plan_anual_padrao: { price: 239.90 },
+  plan_vitalicio_padrao: { price: 499.90 },
+};
+
+function sanitizeLegacyDefaultPlans(plans: SubscriptionPlan[]): SubscriptionPlan[] {
+  const valid = (plans || []).filter((p) => p && typeof p === 'object');
+  const filtered = valid
+    .filter((p) => {
+      const legacy = LEGACY_UNTOUCHED_EXTRA_PLAN_SIGNATURES[p.id];
+      if (!legacy) return true;
+      return !(
+        Number(p.price) === legacy.price &&
+        p.createdBy === 'Samuel_adm1' &&
+        p.createdAt === '2026-01-01T00:00:00.000Z'
+      );
+    })
+    .map((p: SubscriptionPlan) =>
+      p.id === 'plan_mensal_padrao' && p.price === 24.99 ? { ...p, price: 29.99 } : p
+    );
+  return filtered.length > 0 ? filtered : [...DEFAULT_PLANS];
+}
+
 const DEFAULT_PLANS: SubscriptionPlan[] = [
   {
     id: 'plan_mensal_padrao',
@@ -106,50 +131,6 @@ const DEFAULT_PLANS: SubscriptionPlan[] = [
     durationDays: 30,
     price: 29.99,
     description: 'Renovação de 30 dias com acesso completo ao cardápio e painel.',
-    isActive: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    createdBy: 'Samuel_adm1',
-  },
-  {
-    id: 'plan_trimestral_padrao',
-    period: 'trimestral',
-    name: 'Plano Trimestral',
-    durationDays: 90,
-    price: 69.90,
-    description: '90 dias de acesso contínuo com economia para o lojista.',
-    isActive: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    createdBy: 'Samuel_adm1',
-  },
-  {
-    id: 'plan_semestral_padrao',
-    period: 'semestral',
-    name: 'Plano Semestral',
-    durationDays: 180,
-    price: 129.90,
-    description: '180 dias de vigência sem preocupações mensais.',
-    isActive: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    createdBy: 'Samuel_adm1',
-  },
-  {
-    id: 'plan_anual_padrao',
-    period: 'anual',
-    name: 'Plano Anual',
-    durationDays: 365,
-    price: 239.90,
-    description: '365 dias de licença completa com melhor custo-benefício.',
-    isActive: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    createdBy: 'Samuel_adm1',
-  },
-  {
-    id: 'plan_vitalicio_padrao',
-    period: 'vitalicio',
-    name: 'Plano Vitalício',
-    durationDays: 36500,
-    price: 499.90,
-    description: 'Licença vitalícia exclusiva sem data de expiração.',
     isActive: true,
     createdAt: '2026-01-01T00:00:00.000Z',
     createdBy: 'Samuel_adm1',
@@ -172,7 +153,7 @@ export const DEFAULT_LANDING_CONFIG: LandingExplanationConfig = {
   benefit2Text: 'comanda organizada com endereço, bairro, troco e impressão.',
   benefit3Title: 'Link próprio e QR Code:',
   benefit3Text: 'seu cliente pede direto pelo navegador sem baixar aplicativo.',
-  plansSectionTitle: 'Planos após os 5 dias grátis:',
+  plansSectionTitle: 'Plano único após os 5 dias grátis:',
 };
 
 const BOOTSTRAP_ADMIN_EMAIL = 'kickboxing086@gmail.com';
@@ -582,11 +563,10 @@ class AccountService {
           try {
             const parsedPlans = JSON.parse(storedPlans);
             if (Array.isArray(parsedPlans) && parsedPlans.length > 0) {
-              this.subscriptionPlans = parsedPlans
-                .filter((p) => p && typeof p === 'object')
-                .map((p: SubscriptionPlan) =>
-                  p.id === 'plan_mensal_padrao' && p.price === 24.99 ? { ...p, price: 29.99 } : p
-                );
+              this.subscriptionPlans = sanitizeLegacyDefaultPlans(parsedPlans);
+              try {
+                localStorage.setItem(PLANS_STORAGE_KEY, JSON.stringify(this.subscriptionPlans));
+              } catch {}
             }
           } catch {}
         } else {
@@ -600,7 +580,11 @@ class AccountService {
           try {
             const parsedLanding = JSON.parse(storedLanding);
             if (parsedLanding && typeof parsedLanding === 'object') {
-              this.landingConfig = { ...DEFAULT_LANDING_CONFIG, ...parsedLanding };
+              const merged = { ...DEFAULT_LANDING_CONFIG, ...parsedLanding };
+              if (merged.plansSectionTitle === 'Planos após os 5 dias grátis:' && !merged.updatedBy) {
+                merged.plansSectionTitle = DEFAULT_LANDING_CONFIG.plansSectionTitle;
+              }
+              this.landingConfig = merged;
             }
           } catch {}
         }
@@ -986,7 +970,7 @@ class AccountService {
             };
             let changed = false;
             if (Array.isArray(data?.plans) && data.plans.length > 0) {
-              this.subscriptionPlans = data.plans;
+              this.subscriptionPlans = sanitizeLegacyDefaultPlans(data.plans);
               try { localStorage.setItem(PLANS_STORAGE_KEY, JSON.stringify(this.subscriptionPlans)); } catch {}
               changed = true;
             }
@@ -1050,7 +1034,7 @@ class AccountService {
           } catch {}
         }
         if (Array.isArray(data?.plans) && data.plans.length > 0) {
-          this.subscriptionPlans = data.plans;
+          this.subscriptionPlans = sanitizeLegacyDefaultPlans(data.plans);
           try {
             localStorage.setItem(PLANS_STORAGE_KEY, JSON.stringify(this.subscriptionPlans));
           } catch {}

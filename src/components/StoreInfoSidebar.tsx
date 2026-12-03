@@ -143,6 +143,19 @@ export const StoreInfoSidebar: React.FC<StoreInfoSidebarProps> = ({
                 <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
               </a>
             )}
+
+            <a
+              href="https://instagram.com/cardapp.us"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-between p-3 rounded-2xl bg-amber-50/70 border border-amber-200 hover:border-amber-400 text-slate-900 text-xs font-bold transition-all shadow-2xs"
+            >
+              <div className="flex items-center gap-2.5">
+                <Instagram className="w-4 h-4 text-pink-600 shrink-0" />
+                <span>Instagram do Cardápio: @Cardapp.us</span>
+              </div>
+              <ExternalLink className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+            </a>
           </div>
 
           {/* Address & Delivery */}

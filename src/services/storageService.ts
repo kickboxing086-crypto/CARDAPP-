@@ -79,9 +79,19 @@ export function normalizeStoreSettings(parsed?: Partial<StoreSettings> | null): 
   if (!parsed || typeof parsed !== 'object') {
     return { ...INITIAL_SETTINGS };
   }
+  const rawHex = typeof parsed.themeColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.themeColor.trim())
+    ? parsed.themeColor.trim().toUpperCase()
+    : INITIAL_SETTINGS.themeColor || '#F59E0B';
+  const rawSurface =
+    parsed.themeSurface === 'claro' || parsed.themeSurface === 'suave' || parsed.themeSurface === 'escuro'
+      ? parsed.themeSurface
+      : INITIAL_SETTINGS.themeSurface || 'claro';
+
   return {
     ...INITIAL_SETTINGS,
     ...parsed,
+    themeColor: rawHex,
+    themeSurface: rawSurface,
     serviceModes: {
       ...INITIAL_SETTINGS.serviceModes,
       ...(parsed.serviceModes || {}),
@@ -1864,6 +1874,91 @@ export const storageService = {
       this.clearOrderPending(compactOrder.id, storeId);
     }
     return orderOk;
+  },
+
+  async syncOrdersFromServer(storeId?: string): Promise<boolean> {
+    const cleanId = (storeId || this.currentStoreId || '').trim();
+    if (!cleanId || cleanId === 'default_store' || cleanId === 'master_admin') {
+      return false;
+    }
+    try {
+      const res = await fetch(`/api/stores/${encodeURIComponent(cleanId)}/orders`);
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (!data?.success || !Array.isArray(data.orders)) return false;
+
+      const deletedIds = this.getDeletedOrderIds();
+      const localOrders = this.readRawOrdersForStore(cleanId);
+      const map = new Map<string, Order>();
+
+      localOrders.forEach((o) => {
+        if (o?.id && !deletedIds.has(o.id)) map.set(o.id, o);
+      });
+
+      let changed = false;
+      (data.orders as Order[]).forEach((remote) => {
+        if (!remote?.id || deletedIds.has(remote.id)) return;
+        const existing = map.get(remote.id);
+        if (!existing) {
+          map.set(remote.id, compactOrderForStorage(remote));
+          changed = true;
+        } else {
+          const remoteHistLen = remote.statusHistory?.length || 0;
+          const localHistLen = existing.statusHistory?.length || 0;
+          if (remote.status !== existing.status || remoteHistLen > localHistLen) {
+            map.set(remote.id, compactOrderForStorage(remote));
+            changed = true;
+          }
+        }
+      });
+
+      if (changed) {
+        const merged = Array.from(map.values()).sort(
+          (a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || '')
+        );
+        inMemoryOrdersByStore[cleanId] = merged;
+        safeSetLocalStorage(`cardapp_orders_${cleanId}`, JSON.stringify(merged));
+        this.notifyChange();
+      }
+      return changed;
+    } catch {
+      return false;
+    }
+  },
+
+  async syncSingleOrderStatusFromServer(storeId: string, orderId: string): Promise<boolean> {
+    if (!storeId || !orderId || storeId === 'default_store' || storeId === 'master_admin') {
+      return false;
+    }
+    try {
+      const res = await fetch(
+        `/api/stores/${encodeURIComponent(storeId)}/orders/${encodeURIComponent(orderId)}`
+      );
+      if (!res.ok) return false;
+      const data = await res.json();
+      const remote = data?.order as Order | undefined;
+      if (!remote?.id) return false;
+
+      const currentOrders = this.readRawOrdersForStore(storeId);
+      const idx = currentOrders.findIndex((o) => o.id === remote.id);
+      if (idx === -1) return false;
+
+      const existing = currentOrders[idx];
+      if (
+        existing.status !== remote.status ||
+        (remote.statusHistory?.length || 0) > (existing.statusHistory?.length || 0)
+      ) {
+        const next = [...currentOrders];
+        next[idx] = compactOrderForStorage({ ...existing, ...remote });
+        inMemoryOrdersByStore[storeId] = next;
+        safeSetLocalStorage(`cardapp_orders_${storeId}`, JSON.stringify(next));
+        this.notifyChange();
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
   },
 
   getOrders(): Order[] {

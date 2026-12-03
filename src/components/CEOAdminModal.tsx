@@ -52,6 +52,11 @@ import {
   Receipt,
   Crown,
   ArrowLeft,
+  Palette,
+  Bell,
+  BellRing,
+  Send,
+  Smartphone,
 } from 'lucide-react';
 import {
   Product,
@@ -80,6 +85,24 @@ import {
 } from '../utils/comandaFormatter';
 import { formatBrazilPhoneInput, isValidBrazilPhone, toWhatsAppE164 } from '../utils/phoneUtils';
 import { ELEGANT_FONTS, getFontClass } from '../utils/typography';
+import {
+  STORE_COLOR_PRESETS,
+  STORE_INTERFACE_MODES,
+  normalizeHexColor,
+  isDarkPrimaryColor,
+  getStoreThemeStyle,
+  DEFAULT_STORE_THEME_COLOR,
+  DEFAULT_STORE_SURFACE,
+} from '../utils/storeTheme';
+import {
+  getBackgroundPushStatus,
+  subscribeToBackgroundPush,
+  unsubscribeBackgroundPush,
+  sendTestBackgroundPush,
+  playNotificationSound,
+  triggerNewOrderCeoNotification,
+} from '../utils/notificationService';
+import { PWAInstallButton } from './PWAInstallButton';
 import {
   CeoTabMode,
   loadCeoActiveTab,
@@ -212,6 +235,94 @@ export const CEOAdminModal: React.FC<CEOAdminModalProps> = ({
   const [copiedRenewalMessage, setCopiedRenewalMessage] = useState(false);
   const [supportWhatsapp, setSupportWhatsapp] = useState<string>(() => accountService.getSupportWhatsapp());
 
+  // Push Notification (Tela Desligada / 2º Plano) para o CEO receber pedidos
+  const [ceoPushActive, setCeoPushActive] = useState(false);
+  const [ceoPushLoading, setCeoPushLoading] = useState(false);
+  const [ceoPushFeedback, setCeoPushFeedback] = useState<string | null>(null);
+  const seenOrderIdsRef = React.useRef<Set<string>>(new Set(orders.map((o) => o.id)));
+  const ordersInitializedRef = React.useRef(false);
+
+  useEffect(() => {
+    if (!isOpen || !currentStoreId) return;
+    let mounted = true;
+    getBackgroundPushStatus(currentStoreId, 'ceo')
+      .then((status) => {
+        if (mounted) {
+          setCeoPushActive(status.subscribed && status.permission === 'granted');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [isOpen, currentStoreId]);
+
+  useEffect(() => {
+    if (!ordersInitializedRef.current) {
+      seenOrderIdsRef.current = new Set(orders.map((o) => o.id));
+      ordersInitializedRef.current = true;
+      return;
+    }
+    const newArrivals = orders.filter((o) => !seenOrderIdsRef.current.has(o.id));
+    orders.forEach((o) => seenOrderIdsRef.current.add(o.id));
+    if (newArrivals.length > 0 && soundEnabled) {
+      const newest = newArrivals[0];
+      try {
+        triggerNewOrderCeoNotification(newest, settings.storeName || currentSession?.storeName);
+      } catch {
+        playNotificationSound();
+      }
+    }
+  }, [orders, soundEnabled, settings.storeName, currentSession?.storeName]);
+
+  const handleToggleCeoPush = async () => {
+    if (!currentStoreId) return;
+    setCeoPushLoading(true);
+    setCeoPushFeedback(null);
+    try {
+      if (ceoPushActive) {
+        await unsubscribeBackgroundPush(currentStoreId, 'ceo');
+        setCeoPushActive(false);
+        setCeoPushFeedback('Alertas push com tela desligada desativados neste aparelho.');
+      } else {
+        const res = await subscribeToBackgroundPush({
+          storeId: currentStoreId,
+          role: 'ceo',
+          askPermission: true,
+        });
+        if (res.success) {
+          setCeoPushActive(true);
+          setCeoPushFeedback('Push ativado! Novos pedidos tocarão mesmo com a tela desligada.');
+        } else {
+          setCeoPushActive(false);
+          setCeoPushFeedback(res.reason || 'Não foi possível ativar notificações push.');
+        }
+      }
+    } finally {
+      setCeoPushLoading(false);
+    }
+  };
+
+  const handleTestCeoPush = async () => {
+    if (!currentStoreId) return;
+    setCeoPushLoading(true);
+    setCeoPushFeedback(null);
+    try {
+      const res = await sendTestBackgroundPush({
+        storeId: currentStoreId,
+        role: 'ceo',
+        delaySeconds: 5,
+      });
+      if (res.success) {
+        setCeoPushFeedback('Teste enviado! Desligue/bloqueie a tela agora (chega em 5s).');
+      } else {
+        setCeoPushFeedback(res.message || 'Ative o Push primeiro neste aparelho.');
+      }
+    } finally {
+      setCeoPushLoading(false);
+    }
+  };
+
   // Assinar alterações da conta no accountService
   useEffect(() => {
     const unsub = accountService.subscribe(() => {
@@ -233,13 +344,14 @@ export const CEOAdminModal: React.FC<CEOAdminModalProps> = ({
 
   useEffect(() => {
     if (isOpen && currentStoreId && currentStoreId !== 'default_store' && currentStoreId !== 'master_admin') {
+      storageService.syncStoreToServer(currentStoreId).catch(() => {});
       if (currentSession && currentSession.role === 'store_admin') {
         accountService.ensureFirebaseAuthForSession(currentSession).catch(() => {});
       } else {
         storageService.syncAllStoreDataToFirestore(currentStoreId, settings.storeName || currentSession?.storeName).catch(() => {});
       }
     }
-  }, [isOpen, currentStoreId]);
+  }, [isOpen, currentStoreId, activeTab]);
 
   // Cálculo dos dias restantes para o vencimento do plano
   const daysUntilExpiry = useMemo(() => {
@@ -277,40 +389,66 @@ export const CEOAdminModal: React.FC<CEOAdminModalProps> = ({
   });
   const [blockedAlertNotice, setBlockedAlertNotice] = useState<string | null>(null);
 
+  const [activePlansList, setActivePlansList] = useState(() =>
+    accountService.getSubscriptionPlans().filter((p) => p.isActive)
+  );
+
+  useEffect(() => {
+    const unsub = accountService.subscribe(() => {
+      setActivePlansList(accountService.getSubscriptionPlans().filter((p) => p.isActive));
+    });
+    return unsub;
+  }, []);
+
   const RENEWAL_PLAN_OPTIONS = useMemo(() => {
-    const plans = accountService.getSubscriptionPlans().filter((p) => p.isActive);
-    if (plans.length > 0) {
-      return plans.map((p) => ({
+    if (activePlansList.length > 0) {
+      return activePlansList.map((p) => ({
         id: p.period as PlanPeriod,
         planId: p.id,
         name: p.name,
         price: p.price,
-        periodLabel: `${p.durationDays} dias`,
+        periodLabel: p.period === 'vitalicio' ? 'Sem expiração' : `${p.durationDays} dias`,
         tagline: p.description || 'Plano exclusivo CARDAPP',
-        badge: p.period === 'vitalicio' ? 'VIP Permanente' : p.period === 'anual' ? 'Mais vantajoso' : 'Disponível',
+        badge:
+          p.period === 'vitalicio'
+            ? 'VIP Permanente'
+            : p.period === 'anual'
+            ? 'Mais vantajoso'
+            : p.period === 'mensal'
+            ? 'Mensal'
+            : 'Disponível',
       }));
     }
     return [
-      { id: 'mensal' as PlanPeriod, planId: 'plan_mensal_padrao', name: 'Plano Mensal', price: 29.99, periodLabel: '30 dias', tagline: 'Mais popular para começar', badge: 'Popular' },
-      { id: 'trimestral' as PlanPeriod, planId: 'plan_trimestral_padrao', name: 'Plano Trimestral', price: 69.90, periodLabel: '90 dias', tagline: 'Economize R$ 20,00', badge: 'Economia' },
-      { id: 'semestral' as PlanPeriod, planId: 'plan_semestral_padrao', name: 'Plano Semestral', price: 129.90, periodLabel: '180 dias', tagline: 'Economize R$ 50,00', badge: 'Destaque' },
-      { id: 'anual' as PlanPeriod, planId: 'plan_anual_padrao', name: 'Plano Anual', price: 239.90, periodLabel: '365 dias (1 ano)', tagline: 'Melhor custo/benefício', badge: 'Mais vantajoso' },
-      { id: 'vitalicio' as PlanPeriod, planId: 'plan_vitalicio_padrao', name: 'Plano Vitalício', price: 499.90, periodLabel: 'Sem expiração', tagline: 'Acesso permanente exclusivo', badge: 'VIP Permanente' },
+      {
+        id: 'mensal' as PlanPeriod,
+        planId: 'plan_mensal_padrao',
+        name: 'Plano Mensal',
+        price: 29.99,
+        periodLabel: '30 dias',
+        tagline: 'Renovação de 30 dias com acesso completo ao cardápio e painel.',
+        badge: 'Mensal',
+      },
     ];
-  }, []);
+  }, [activePlansList]);
 
   const [selectedRenewalPlan, setSelectedRenewalPlan] = useState<PlanPeriod>(() => {
     const saved = loadCeoSelectedRenewalPlan(currentStoreId || initialStoreIdForDrafts);
     if (saved) return saved;
-    if (currentSession?.planTier === 'vitalicio') return 'vitalicio';
-    if (
-      currentSession?.planTier &&
-      ['mensal', 'trimestral', 'semestral', 'anual', 'vitalicio'].includes(currentSession.planTier)
-    ) {
+    if (currentSession?.planTier && currentSession.planTier !== 'teste_gratis') {
       return currentSession.planTier as PlanPeriod;
     }
     return 'mensal';
   });
+
+  useEffect(() => {
+    if (
+      RENEWAL_PLAN_OPTIONS.length > 0 &&
+      !RENEWAL_PLAN_OPTIONS.some((p) => p.id === selectedRenewalPlan)
+    ) {
+      setSelectedRenewalPlan(RENEWAL_PLAN_OPTIONS[0].id);
+    }
+  }, [RENEWAL_PLAN_OPTIONS, selectedRenewalPlan]);
 
   useEffect(() => {
     saveCeoSelectedRenewalPlan(currentStoreId, selectedRenewalPlan);
@@ -1528,6 +1666,51 @@ export const CEOAdminModal: React.FC<CEOAdminModalProps> = ({
               </button>
             </div>
 
+            {/* Notificações Push (Tela Desligada) */}
+            <div className="p-2.5 bg-amber-50/90 border border-amber-200 rounded-xl space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-800">
+                <span className="flex items-center gap-1.5 min-w-0">
+                  {ceoPushActive ? (
+                    <BellRing className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  ) : (
+                    <Bell className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  )}
+                  <span className="truncate">Push (Tela Desligada)</span>
+                </span>
+                <button
+                  type="button"
+                  disabled={ceoPushLoading}
+                  onClick={handleToggleCeoPush}
+                  className={`text-[10px] font-black px-2 py-0.5 rounded cursor-pointer shrink-0 transition-colors ${
+                    ceoPushActive
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      : 'bg-amber-400 text-slate-950 hover:bg-amber-500'
+                  }`}
+                >
+                  {ceoPushLoading ? '...' : ceoPushActive ? 'ATIVO' : 'ATIVAR'}
+                </button>
+              </div>
+              {ceoPushActive && (
+                <button
+                  type="button"
+                  disabled={ceoPushLoading}
+                  onClick={handleTestCeoPush}
+                  className="w-full flex items-center justify-center gap-1 py-1 px-2 rounded-lg bg-white hover:bg-amber-100 text-amber-950 border border-amber-300 text-[10px] font-bold cursor-pointer transition-colors"
+                >
+                  <Send className="w-3 h-3" />
+                  <span>Testar Push (5s)</span>
+                </button>
+              )}
+              {ceoPushFeedback && (
+                <p className="text-[10px] leading-snug text-slate-700 font-semibold">
+                  {ceoPushFeedback}
+                </p>
+              )}
+              <div className="pt-0.5 flex justify-center">
+                <PWAInstallButton compact label="Instalar Painel no Celular" />
+              </div>
+            </div>
+
             <button
               type="button"
               onClick={() => {
@@ -1762,6 +1945,64 @@ export const CEOAdminModal: React.FC<CEOAdminModalProps> = ({
           {/* TAB 1: PAINEL DE PEDIDOS SEPARADOS POR DATA */}
           {activeTab === 'orders' && (
             <div className="space-y-6">
+              {/* Banner de Notificação Push em 2º Plano para o CEO */}
+              <div
+                className={`p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                  ceoPushActive
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                    : 'bg-amber-50 border-amber-300 text-amber-950'
+                }`}
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <span
+                    className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                      ceoPushActive ? 'bg-emerald-600 text-white' : 'bg-amber-400 text-slate-950'
+                    }`}
+                  >
+                    {ceoPushActive ? <BellRing className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-black">
+                      {ceoPushActive
+                        ? 'Alertas Push em 2º Plano Ativos'
+                        : 'Receba novos pedidos mesmo com a tela do celular desligada'}
+                    </p>
+                    <p className="text-[11px] opacity-85 mt-0.5">
+                      {ceoPushFeedback ||
+                        (ceoPushActive
+                          ? 'Você receberá notificações no celular a cada novo pedido, mesmo fora do aplicativo.'
+                          : 'Ative as notificações push neste dispositivo para ser avisado instantaneamente.')}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <PWAInstallButton compact label="Instalar App" />
+                  {ceoPushActive && (
+                    <button
+                      type="button"
+                      disabled={ceoPushLoading}
+                      onClick={handleTestCeoPush}
+                      className="px-3 py-1.5 rounded-xl bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold text-xs cursor-pointer flex items-center gap-1"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Testar (5s)</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={ceoPushLoading}
+                    onClick={handleToggleCeoPush}
+                    className={`px-3.5 py-1.5 rounded-xl font-black text-xs cursor-pointer transition-colors ${
+                      ceoPushActive
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                        : 'bg-amber-400 hover:bg-amber-500 text-slate-950 shadow-xs'
+                    }`}
+                  >
+                    {ceoPushLoading ? 'Aguarde...' : ceoPushActive ? 'Push Ativo ✓' : 'Ativar Notificações'}
+                  </button>
+                </div>
+              </div>
+
               {/* Search Bar for Orders */}
               <div className="bg-white p-3.5 rounded-2xl border border-amber-300 shadow-2xs space-y-2">
                 <div className="relative flex items-center">
@@ -3242,6 +3483,234 @@ export const CEOAdminModal: React.FC<CEOAdminModalProps> = ({
                   </div>
                 </div>
 
+                {/* CORES DA LOJA & ESTILO DA INTERFACE DO CARDÁPIO */}
+                <div className="p-4 rounded-2xl bg-amber-50/50 border border-amber-200 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-black text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+                        <Palette className="w-4 h-4 text-amber-600" />
+                        Cores da Loja & Interface do Cliente
+                      </span>
+                      <p className="text-[11px] text-slate-600 mt-0.5">
+                        Escolha a cor oficial da sua marca e o estilo de tela que seus clientes verão ao abrir o cardápio.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        applySettingAndPersist((prev) => ({
+                          ...prev,
+                          themeColor: DEFAULT_STORE_THEME_COLOR,
+                          themeSurface: DEFAULT_STORE_SURFACE,
+                        }))
+                      }
+                      className="self-start sm:self-auto px-3 py-1.5 rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-bold cursor-pointer transition-colors"
+                    >
+                      Restaurar Amarelo Padrão
+                    </button>
+                  </div>
+
+                  {/* Paleta de Cores Predefinidas + Seletor Personalizado */}
+                  <div className="space-y-2">
+                    <span className="block text-[11px] font-black text-slate-800 uppercase tracking-wide">
+                      1. Cor Principal da Loja
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                      {STORE_COLOR_PRESETS.map((preset) => {
+                        const activeColor = normalizeHexColor(localSettings.themeColor);
+                        const isSelected = activeColor === preset.hex.toUpperCase();
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() =>
+                              applySettingAndPersist((prev) => ({
+                                ...prev,
+                                themeColor: preset.hex,
+                              }))
+                            }
+                            className={`p-2 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2 ${
+                              isSelected
+                                ? 'bg-white border-slate-900 ring-2 ring-slate-900/20 shadow-xs'
+                                : 'bg-white/90 border-slate-200 hover:border-slate-400'
+                            }`}
+                          >
+                            <span
+                              className="w-6 h-6 rounded-lg shrink-0 border border-black/15 flex items-center justify-center shadow-2xs"
+                              style={{ backgroundColor: preset.hex }}
+                            >
+                              {isSelected && (
+                                <Check
+                                  className={`w-3.5 h-3.5 stroke-[3] ${
+                                    isDarkPrimaryColor(preset.hex) ? 'text-white' : 'text-slate-950'
+                                  }`}
+                                />
+                              )}
+                            </span>
+                            <div className="min-w-0">
+                              <span className="block text-[11px] font-extrabold text-slate-900 truncate">
+                                {preset.name}
+                              </span>
+                              <span className="block text-[9px] text-slate-500 font-mono">
+                                {preset.hex}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Seletor de Cor Livre (Color Picker) */}
+                    <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-white border border-amber-200">
+                      <label className="flex items-center gap-2.5 cursor-pointer">
+                        <input
+                          type="color"
+                          value={normalizeHexColor(localSettings.themeColor)}
+                          onChange={(e) =>
+                            applySettingAndPersist((prev) => ({
+                              ...prev,
+                              themeColor: normalizeHexColor(e.target.value),
+                            }))
+                          }
+                          className="w-9 h-9 rounded-lg border border-slate-300 cursor-pointer p-0.5 bg-white"
+                        />
+                        <div>
+                          <span className="block text-xs font-extrabold text-slate-900">
+                            Ou escolha qualquer cor personalizada
+                          </span>
+                          <span className="block text-[10px] text-slate-500">
+                            Cor atual:{' '}
+                            <strong className="font-mono text-slate-900">
+                              {normalizeHexColor(localSettings.themeColor)}
+                            </strong>
+                          </span>
+                        </div>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Estilo da Interface (Branco Limpo / Suave / Noturno Dark) */}
+                  <div className="space-y-2">
+                    <span className="block text-[11px] font-black text-slate-800 uppercase tracking-wide">
+                      2. Estilo de Fundo / Interface do Cardápio
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      {STORE_INTERFACE_MODES.map((mode) => {
+                        const activeSurface = localSettings.themeSurface || 'claro';
+                        const isSelected = activeSurface === mode.id;
+                        return (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            onClick={() =>
+                              applySettingAndPersist((prev) => ({
+                                ...prev,
+                                themeSurface: mode.id,
+                              }))
+                            }
+                            className={`relative p-3 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                              isSelected
+                                ? 'bg-white border-amber-500 shadow-sm'
+                                : 'bg-white/80 border-slate-200 hover:border-amber-300'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              <span
+                                className={`w-6 h-4 rounded border border-black/15 ${
+                                  mode.id === 'escuro'
+                                    ? 'bg-slate-950'
+                                    : mode.id === 'suave'
+                                    ? 'bg-amber-100'
+                                    : 'bg-white'
+                                }`}
+                                style={
+                                  mode.id === 'suave'
+                                    ? {
+                                        backgroundColor: getStoreThemeStyle(
+                                          localSettings.themeColor,
+                                          'suave'
+                                        ).backgroundColor,
+                                      }
+                                    : undefined
+                                }
+                              />
+                              {isSelected && (
+                                <span className="w-4 h-4 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center">
+                                  <Check className="w-2.5 h-2.5 stroke-[3]" />
+                                </span>
+                              )}
+                            </div>
+                            <span className="block text-xs font-black text-slate-900 leading-tight">
+                              {mode.name}
+                            </span>
+                            <span className="block text-[10px] text-slate-500 mt-0.5 leading-snug">
+                              {mode.subtitle}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Prévia Ao Vivo do Cardápio do Cliente */}
+                  <div className="space-y-1.5">
+                    <span className="block text-[11px] font-black text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
+                      <Smartphone className="w-3.5 h-3.5 text-amber-600" />
+                      Prévia em Tempo Real (Visão do Cliente)
+                    </span>
+                    <div
+                      className="store-themed-root rounded-2xl border border-amber-300 overflow-hidden shadow-sm transition-colors"
+                      style={getStoreThemeStyle(localSettings.themeColor, localSettings.themeSurface)}
+                      data-store-dark-primary={
+                        isDarkPrimaryColor(localSettings.themeColor) ? 'true' : 'false'
+                      }
+                      data-store-surface={localSettings.themeSurface || 'claro'}
+                    >
+                      <div className="bg-amber-400 px-3.5 py-2.5 flex items-center justify-between">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="w-7 h-7 rounded-xl bg-slate-950 text-amber-300 flex items-center justify-center shrink-0">
+                            <Store className="w-3.5 h-3.5" />
+                          </span>
+                          <span
+                            className={`text-sm font-black truncate ${getFontClass(
+                              localSettings.fontFamily
+                            )}`}
+                          >
+                            {localSettings.storeName || 'Sua Loja'}
+                          </span>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-lg bg-slate-950 text-amber-300 text-[10px] font-black">
+                          Aberto
+                        </span>
+                      </div>
+                      <div className="p-3.5 space-y-2.5">
+                        <div className="flex items-center gap-2">
+                          <span className="px-3 py-1 rounded-xl bg-amber-400 text-slate-950 text-[11px] font-black">
+                            Destaques
+                          </span>
+                          <span className="px-3 py-1 rounded-xl bg-white border border-amber-200 text-slate-700 text-[11px] font-bold">
+                            Combos
+                          </span>
+                        </div>
+                        <div className="bg-white rounded-xl border border-amber-200 p-3 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-xs font-black text-slate-900 truncate">
+                              Prato Especial da Casa
+                            </p>
+                            <p className="text-[10px] text-slate-500">
+                              Com acompanhamento e bebida gelada
+                            </p>
+                            <p className="text-xs font-black text-amber-700 mt-1">R$ 34,90</p>
+                          </div>
+                          <span className="px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 text-[11px] font-black shrink-0">
+                            + Pedir
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
                 {/* GERENCIAMENTO DE HORÁRIOS */}
                 <div className="p-4 rounded-2xl bg-amber-50/50 border border-amber-200">
                   <span className="block text-xs font-black text-slate-900 uppercase tracking-wider mb-2 flex items-center justify-between">
@@ -3744,26 +4213,91 @@ export const CEOAdminModal: React.FC<CEOAdminModalProps> = ({
                   Ao abrir este link, o cliente acessa diretamente a sua loja, escolhe os produtos, adiciona complementos e envia o pedido.
                 </p>
 
-                {/* Input e Botão de Copiar Link Oficial do Cardápio */}
-                <div className="flex items-center gap-2 p-2 rounded-2xl border border-amber-300 bg-amber-50/70 mb-5">
+                {/* Input e Botão de Copiar Link Oficial do Cardápio (com http/https) */}
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-2 rounded-2xl border border-amber-300 bg-amber-50/70 mb-4">
                   <input
                     type="text"
                     readOnly
                     value={shareStoreUrl}
-                    className="bg-transparent text-xs text-slate-900 font-bold flex-1 px-2 font-mono outline-none"
+                    className="bg-transparent text-xs text-slate-900 font-bold flex-1 px-2 py-1.5 font-mono outline-none min-w-0"
                   />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(shareStoreUrl);
-                      setCopiedClientLink(true);
-                      setTimeout(() => setCopiedClientLink(false), 2500);
-                    }}
-                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs transition-all shadow-xs cursor-pointer shrink-0"
-                  >
-                    {copiedClientLink ? <Check className="w-4 h-4 stroke-[3]" /> : <Copy className="w-4 h-4" />}
-                    <span>{copiedClientLink ? 'Copiado!' : 'Copiar Link'}</span>
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(shareStoreUrl);
+                        setCopiedClientLink(true);
+                        setTimeout(() => setCopiedClientLink(false), 2500);
+                      }}
+                      className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs transition-all shadow-xs cursor-pointer shrink-0"
+                    >
+                      {copiedClientLink ? <Check className="w-4 h-4 stroke-[3]" /> : <Copy className="w-4 h-4" />}
+                      <span>{copiedClientLink ? 'Copiado!' : 'Copiar Link'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const storeTitle = effectiveStoreName || 'Nossa Loja';
+                        const shareText = `${storeTitle}\n${shareStoreUrl}`;
+                        try {
+                          if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+                            await navigator.share({
+                              title: storeTitle,
+                              text: settings.tagline || `Confira o cardápio de ${storeTitle}`,
+                              url: shareStoreUrl,
+                            });
+                            return;
+                          }
+                        } catch {
+                          // fallback para WhatsApp Web
+                        }
+                        const waUrl = `https://wa.me/?text=${encodeURIComponent(shareText)}`;
+                        const a = document.createElement('a');
+                        a.href = waUrl;
+                        a.target = '_blank';
+                        a.rel = 'noopener noreferrer';
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                      }}
+                      className="flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs transition-all shadow-xs cursor-pointer shrink-0"
+                    >
+                      <Share2 className="w-4 h-4" />
+                      <span>Compartilhar</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Prévia Exclusiva da Loja nas Redes Sociais (Foto + Nome da Loja) */}
+                <div className="mb-5 p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
+                    Prévia ao compartilhar no WhatsApp, Instagram, Facebook ou Telegram
+                  </span>
+                  <div className="rounded-xl bg-white border border-slate-200 overflow-hidden flex items-center gap-3 p-2.5 shadow-2xs max-w-md">
+                    {localSettings.logoBase64 || settings.logoBase64 ? (
+                      <img
+                        src={localSettings.logoBase64 || settings.logoBase64}
+                        alt={effectiveStoreName || 'Foto da Loja'}
+                        className="w-16 h-16 rounded-lg object-cover border border-slate-200 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-16 h-16 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
+                        <Store className="w-6 h-6 text-slate-400" />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-black text-slate-900 truncate">
+                        {effectiveStoreName || 'Sua Loja'}
+                      </p>
+                      <p className="text-[11px] text-slate-600 line-clamp-2 leading-snug mt-0.5">
+                        {(settings.tagline || '').trim() ||
+                          `${effectiveStoreName || 'Sua Loja'} — Faça seu pedido online com praticidade.`}
+                      </p>
+                      <p className="text-[10px] text-slate-400 font-mono truncate mt-1">
+                        {shareStoreUrl}
+                      </p>
+                    </div>
+                  </div>
                 </div>
 
                 {/* QR Code Real e Altamente Legível para Qualquer Dispositivo */}
@@ -4051,7 +4585,13 @@ export const CEOAdminModal: React.FC<CEOAdminModalProps> = ({
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    <div
+                      className={`grid gap-2.5 ${
+                        RENEWAL_PLAN_OPTIONS.length === 1
+                          ? 'grid-cols-1 max-w-md'
+                          : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                      }`}
+                    >
                       {RENEWAL_PLAN_OPTIONS.map((plan) => {
                         const isSelected = selectedRenewalPlan === plan.id;
                         return (

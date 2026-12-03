@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import * as admin from 'firebase-admin';
 import { getFirestore, Firestore } from 'firebase-admin/firestore';
+import * as webpush from 'web-push';
 
 dotenv.config();
 
@@ -74,6 +75,8 @@ const STORES_FILE = path.join(DATA_DIR, 'stores-db.json');
 const ORDERS_FILE = path.join(DATA_DIR, 'orders-db.json');
 const SYSTEM_CONFIG_FILE = path.join(DATA_DIR, 'system-config.json');
 const ACCOUNTS_FILE = path.join(DATA_DIR, 'accounts-db.json');
+const PUSH_CONFIG_FILE = path.join(DATA_DIR, 'push-config.json');
+const PUSH_SUBSCRIPTIONS_FILE = path.join(DATA_DIR, 'push-subscriptions.json');
 
 try {
   if (!fs.existsSync(DATA_DIR)) {
@@ -81,6 +84,252 @@ try {
   }
 } catch (e) {
   console.warn('[Server DB] Could not ensure data dir:', e);
+}
+
+// ===============================================================
+// Configuração de Web Push (VAPID) para Notificações em 2º Plano / Tela Desligada
+// ===============================================================
+interface ServerPushConfig {
+  publicKey: string;
+  privateKey: string;
+  subject: string;
+}
+
+interface StoredPushSubscription {
+  key: string;
+  endpoint: string;
+  storeId: string;
+  role: 'ceo' | 'customer';
+  orderIds: string[];
+  subscription: {
+    endpoint: string;
+    expirationTime?: number | null;
+    keys: {
+      p256dh: string;
+      auth: string;
+    };
+  };
+  updatedAt: string;
+}
+
+let pushVapidConfig: ServerPushConfig = {
+  publicKey: '',
+  privateKey: '',
+  subject: 'mailto:suporte@cardapp.us',
+};
+
+const memoryPushSubscriptions: Record<string, StoredPushSubscription> = {};
+const recentPushDedup = new Map<string, number>();
+
+function initWebPushConfig() {
+  try {
+    if (fs.existsSync(PUSH_CONFIG_FILE)) {
+      const saved = JSON.parse(fs.readFileSync(PUSH_CONFIG_FILE, 'utf8'));
+      if (saved?.publicKey && saved?.privateKey) {
+        pushVapidConfig = {
+          publicKey: String(saved.publicKey),
+          privateKey: String(saved.privateKey),
+          subject: String(saved.subject || 'mailto:suporte@cardapp.us'),
+        };
+      }
+    }
+    if (!pushVapidConfig.publicKey || !pushVapidConfig.privateKey) {
+      const generated = webpush.generateVAPIDKeys();
+      pushVapidConfig = {
+        publicKey: generated.publicKey,
+        privateKey: generated.privateKey,
+        subject: 'mailto:suporte@cardapp.us',
+      };
+      fs.writeFileSync(PUSH_CONFIG_FILE, JSON.stringify(pushVapidConfig, null, 2), 'utf8');
+    }
+    webpush.setVapidDetails(
+      pushVapidConfig.subject,
+      pushVapidConfig.publicKey,
+      pushVapidConfig.privateKey
+    );
+  } catch (e) {
+    console.warn('[Server Push] Notice initializing VAPID keys:', e);
+  }
+}
+
+function loadPushSubscriptionsFromDisk() {
+  try {
+    if (fs.existsSync(PUSH_SUBSCRIPTIONS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(PUSH_SUBSCRIPTIONS_FILE, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        Object.assign(memoryPushSubscriptions, parsed);
+      }
+    }
+  } catch (e) {
+    console.warn('[Server Push] Notice reading subscriptions:', e);
+  }
+}
+
+function savePushSubscriptionsToDisk() {
+  try {
+    fs.writeFileSync(
+      PUSH_SUBSCRIPTIONS_FILE,
+      JSON.stringify(memoryPushSubscriptions, null, 2),
+      'utf8'
+    );
+  } catch (e) {
+    console.warn('[Server Push] Notice writing subscriptions:', e);
+  }
+}
+
+initWebPushConfig();
+loadPushSubscriptionsFromDisk();
+
+function buildCustomerOrderPushCopy(order: any, status: string): { title: string; body: string } {
+  const deliveryType = order?.customer?.deliveryType || 'delivery';
+  const tableNumber = order?.customer?.tableNumber || 'sua mesa';
+  const rawId = String(order?.displayId || '#00001');
+  const idStr = rawId.startsWith('#') ? rawId : `#${rawId}`;
+
+  if (deliveryType === 'mesa') {
+    switch (status) {
+      case 'recebido':
+        return {
+          title: `Pedido ${idStr} Na Cozinha!`,
+          body: `Sua comanda da ${tableNumber} foi confirmada e já está na cozinha.`,
+        };
+      case 'em_producao':
+        return {
+          title: `👨‍🍳 Pedido ${idStr} Em Preparo!`,
+          body: `O chef está preparando seu pedido para a ${tableNumber}.`,
+        };
+      case 'em_rota':
+        return {
+          title: `🍽️ Saindo para sua Mesa!`,
+          body: `Seu pedido ${idStr} acabou de sair para a ${tableNumber}!`,
+        };
+      case 'finalizado':
+        return {
+          title: `✅ Pedido ${idStr} Servido!`,
+          body: `Pedido entregue na ${tableNumber}. Bom apetite!`,
+        };
+    }
+  }
+
+  if (deliveryType === 'retirada') {
+    switch (status) {
+      case 'recebido':
+        return {
+          title: `Pedido ${idStr} Recebido!`,
+          body: 'Seu pedido de retirada no balcão foi confirmado pela loja.',
+        };
+      case 'em_producao':
+        return {
+          title: `👨‍🍳 Pedido ${idStr} Em Preparo!`,
+          body: 'Estamos preparando seu pedido para retirada no balcão.',
+        };
+      case 'em_rota':
+        return {
+          title: `🛍️ Pronto para Retirada!`,
+          body: `Seu pedido ${idStr} está pronto no balcão. Pode retirar!`,
+        };
+      case 'finalizado':
+        return {
+          title: `✅ Pedido ${idStr} Retirado!`,
+          body: 'Pedido retirado com sucesso. Muito obrigado!',
+        };
+    }
+  }
+
+  switch (status) {
+    case 'recebido':
+      return {
+        title: `Pedido ${idStr} Confirmado!`,
+        body: 'Recebemos seu pedido e ele já foi enviado para a produção.',
+      };
+    case 'em_producao':
+      return {
+        title: `👨‍🍳 Pedido ${idStr} Na Cozinha!`,
+        body: 'Seu prato está sendo preparado com ingredientes frescos.',
+      };
+    case 'em_rota':
+      return {
+        title: `🛵 Saiu para Entrega!`,
+        body: `O entregador já está a caminho com seu pedido ${idStr}!`,
+      };
+    case 'finalizado':
+      return {
+        title: `✅ Pedido ${idStr} Entregue!`,
+        body: 'Pedido entregue com sucesso. Bom apetite!',
+      };
+    default:
+      return {
+        title: `Atualização no Pedido ${idStr}`,
+        body: `O status do seu pedido mudou para ${status}.`,
+      };
+  }
+}
+
+async function dispatchWebPush(
+  storeId: string,
+  role: 'ceo' | 'customer',
+  payload: Record<string, any>,
+  filterOrderId?: string
+): Promise<{ sent: number; failed: number }> {
+  if (!pushVapidConfig.publicKey || !pushVapidConfig.privateKey) {
+    return { sent: 0, failed: 0 };
+  }
+
+  const dedupKey = filterOrderId && payload.status
+    ? `${storeId}:${role}:${filterOrderId}:${payload.status}`
+    : '';
+  if (dedupKey) {
+    const lastSentAt = recentPushDedup.get(dedupKey) || 0;
+    if (Date.now() - lastSentAt < 6000) {
+      return { sent: 0, failed: 0 };
+    }
+    recentPushDedup.set(dedupKey, Date.now());
+  }
+
+  const targets = Object.values(memoryPushSubscriptions).filter((sub) => {
+    if (sub.storeId !== storeId || sub.role !== role) return false;
+    if (role === 'customer' && filterOrderId) {
+      return Array.isArray(sub.orderIds) && sub.orderIds.includes(filterOrderId);
+    }
+    return true;
+  });
+
+  if (targets.length === 0) {
+    return { sent: 0, failed: 0 };
+  }
+
+  let sent = 0;
+  let failed = 0;
+  let removedAny = false;
+
+  await Promise.all(
+    targets.map(async (target) => {
+      try {
+        await webpush.sendNotification(
+          target.subscription,
+          JSON.stringify(payload),
+          {
+            TTL: 86400,
+            urgency: 'high',
+          }
+        );
+        sent++;
+      } catch (err: any) {
+        failed++;
+        const code = err?.statusCode;
+        if (code === 404 || code === 410) {
+          delete memoryPushSubscriptions[target.key];
+          removedAny = true;
+        }
+      }
+    })
+  );
+
+  if (removedAny) {
+    savePushSubscriptionsToDisk();
+  }
+
+  return { sent, failed };
 }
 
 interface ServerAccountEntry {
@@ -811,14 +1060,70 @@ function extractStoreTargetFromExpressReq(req: express.Request): string {
 }
 
 function resolveRequestBaseUrl(req: express.Request): string {
-  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
-  const proto = forwardedProto || req.protocol || 'https';
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  const rawProto = forwardedProto || req.protocol || 'https';
   const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
   const host = forwardedHost || req.get('host') || '';
   if (host) {
+    const isLocalHost = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
+    const proto = isLocalHost ? rawProto : 'https';
     return `${proto}://${host}`.replace(/\/+$/, '');
   }
   return String(process.env.APP_URL || '').replace(/\/+$/, '');
+}
+
+function parseDataUrlImage(imageSrc: string): { mimeType: string; buffer: Buffer } | null {
+  const match = String(imageSrc || '').match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s);
+  if (!match) return null;
+  try {
+    return {
+      mimeType: match[1].toLowerCase(),
+      buffer: Buffer.from(match[2], 'base64'),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function getImageDimensionsFromBuffer(
+  mimeType: string,
+  buf: Buffer
+): { width: number; height: number } | null {
+  try {
+    if (mimeType === 'image/png' && buf.length >= 24) {
+      return {
+        width: buf.readUInt32BE(16),
+        height: buf.readUInt32BE(20),
+      };
+    }
+    if (mimeType === 'image/jpeg' || mimeType === 'image/jpg') {
+      let i = 2;
+      while (i + 9 < buf.length) {
+        if (buf[i] !== 0xff) {
+          i++;
+          continue;
+        }
+        const marker = buf[i + 1];
+        if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+          return {
+            height: buf.readUInt16BE(i + 5),
+            width: buf.readUInt16BE(i + 7),
+          };
+        }
+        if (marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+          i += 2;
+          continue;
+        }
+        if (i + 3 >= buf.length) break;
+        const segLen = buf.readUInt16BE(i + 2);
+        if (segLen < 2) break;
+        i += 2 + segLen;
+      }
+    }
+  } catch {
+    // ignore malformed headers
+  }
+  return null;
 }
 
 function injectStoreOpenGraphHtml(
@@ -827,16 +1132,21 @@ function injectStoreOpenGraphHtml(
   req: express.Request
 ): string {
   const baseUrl = resolveRequestBaseUrl(req);
-  const storeName = (store.storeName || store.settings?.storeName || 'Cardápio Digital').trim();
+  const storeName = (store.storeName || store.settings?.storeName || 'Loja').trim();
   const safeStoreName = escapeHtmlAttr(storeName);
-  const pageTitle = escapeHtmlAttr(`${storeName} – Cardápio Digital`);
+  const pageTitle = safeStoreName;
   const rawDesc =
     (store.settings?.tagline || '').trim() ||
-    `Confira o cardápio digital de ${storeName} e faça seu pedido online com praticidade.`;
+    (store.settings?.address
+      ? `${storeName} • ${store.settings.address} — Peça online agora.`
+      : `${storeName} — Faça seu pedido online com praticidade.`);
   const safeDesc = escapeHtmlAttr(rawDesc.slice(0, 160));
   const canonicalUrl = escapeHtmlAttr(baseUrl ? `${baseUrl}${req.originalUrl}` : req.originalUrl);
 
   const imageSrc = resolveStoreImageSource(store);
+  const parsedImg = imageSrc.startsWith('data:image/') ? parseDataUrlImage(imageSrc) : null;
+  const imgDims = parsedImg ? getImageDimensionsFromBuffer(parsedImg.mimeType, parsedImg.buffer) : null;
+  const imgMime = parsedImg?.mimeType || '';
   const versionToken = encodeURIComponent(
     crypto
       .createHash('md5')
@@ -845,6 +1155,11 @@ function injectStoreOpenGraphHtml(
       .slice(0, 10)
   );
   const slugOrId = encodeURIComponent(store.slug || store.storeId);
+  const storeManifestUrl = escapeHtmlAttr(
+    baseUrl
+      ? `${baseUrl}/api/stores/${slugOrId}/manifest.json`
+      : `/api/stores/${slugOrId}/manifest.json`
+  );
   const ogImageUrl = imageSrc
     ? escapeHtmlAttr(
         baseUrl
@@ -853,11 +1168,28 @@ function injectStoreOpenGraphHtml(
       )
     : '';
 
+  const themeColorRaw =
+    typeof store.settings?.themeColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(store.settings.themeColor.trim())
+      ? store.settings.themeColor.trim().toUpperCase()
+      : '#F59E0B';
+
   let nextHtml = html
     .replace(/<title>[\s\S]*?<\/title>/i, `<title>${pageTitle}</title>`)
     .replace(
+      /<meta\s+name="theme-color"\s+content="[^"]*"\s*\/?>/i,
+      `<meta name="theme-color" content="${escapeHtmlAttr(themeColorRaw)}" />`
+    )
+    .replace(
       /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
       `<meta name="description" content="${safeDesc}" />`
+    )
+    .replace(
+      /<meta\s+name="apple-mobile-web-app-title"\s+content="[^"]*"\s*\/?>/i,
+      `<meta name="apple-mobile-web-app-title" content="${safeStoreName}" />`
+    )
+    .replace(
+      /<link\s+rel="manifest"\s+href="[^"]*"\s*\/?>/i,
+      `<link rel="manifest" href="${storeManifestUrl}" />`
     )
     .replace(
       /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i,
@@ -891,16 +1223,39 @@ function injectStoreOpenGraphHtml(
       /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i,
       `<meta name="twitter:description" content="${safeDesc}" />`
     )
-    .replace('>CARDAPP</h1>', `>${safeStoreName}</h1>`);
+    .replace('>CARDAPP</h1>', `>${safeStoreName}</h1>`)
+    .replace(
+      'Carregando cardápio e painel em tempo real...',
+      `Carregando cardápio de ${safeStoreName}...`
+    );
+
+  if (ogImageUrl) {
+    nextHtml = nextHtml
+      .replace(
+        /<link\s+rel="icon"[^>]*\/?>/i,
+        `<link rel="icon"${imgMime ? ` type="${escapeHtmlAttr(imgMime)}"` : ''} href="${ogImageUrl}" />`
+      )
+      .replace(
+        /<link\s+rel="apple-touch-icon"\s+href="[^"]*"\s*\/?>/i,
+        `<link rel="apple-touch-icon" href="${ogImageUrl}" />`
+      );
+  }
 
   const extraTags = [
     ogImageUrl
-      ? `<meta property="og:image" content="${ogImageUrl}" />
-    <meta property="og:image:secure_url" content="${ogImageUrl}" />
-    <meta property="og:image:alt" content="${safeStoreName}" />
-    <meta property="og:image:width" content="512" />
-    <meta property="og:image:height" content="512" />
-    <meta name="twitter:image" content="${ogImageUrl}" />`
+      ? [
+          `<meta property="og:image" content="${ogImageUrl}" />`,
+          `<meta property="og:image:url" content="${ogImageUrl}" />`,
+          `<meta property="og:image:secure_url" content="${ogImageUrl}" />`,
+          imgMime ? `<meta property="og:image:type" content="${escapeHtmlAttr(imgMime)}" />` : '',
+          imgDims?.width ? `<meta property="og:image:width" content="${imgDims.width}" />` : '',
+          imgDims?.height ? `<meta property="og:image:height" content="${imgDims.height}" />` : '',
+          `<meta property="og:image:alt" content="${safeStoreName}" />`,
+          `<meta name="twitter:image" content="${ogImageUrl}" />`,
+          `<meta name="twitter:image:alt" content="${safeStoreName}" />`,
+        ]
+          .filter(Boolean)
+          .join('\n    ')
       : '',
     `<script type="application/ld+json">${JSON.stringify({
       '@context': 'https://schema.org',
@@ -921,6 +1276,47 @@ function injectStoreOpenGraphHtml(
   return nextHtml;
 }
 
+// API: Manifesto dinâmico exclusivo da loja (sem menção à marca da plataforma)
+app.get('/api/stores/:target/manifest.json', async (req, res) => {
+  try {
+    const store = await findServerStoreByTargetAsync(req.params.target);
+    if (!store) {
+      return res.status(404).json({ name: 'Loja' });
+    }
+    const baseUrl = resolveRequestBaseUrl(req);
+    const storeName = (store.storeName || store.settings?.storeName || 'Loja').trim();
+    const slugOrId = encodeURIComponent(store.slug || store.storeId);
+    const themeColor =
+      typeof store.settings?.themeColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(store.settings.themeColor.trim())
+        ? store.settings.themeColor.trim().toUpperCase()
+        : '#F59E0B';
+    const imageSrc = resolveStoreImageSource(store);
+    const logoUrl = imageSrc
+      ? `${baseUrl}/api/stores/${slugOrId}/logo`
+      : `${baseUrl}/pwa-192x192.png`;
+
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.json({
+      id: `/${slugOrId}`,
+      name: storeName,
+      short_name: storeName.slice(0, 14),
+      description: (store.settings?.tagline || `${storeName} — Cardápio online`).slice(0, 140),
+      start_url: `/${slugOrId}`,
+      scope: '/',
+      display: 'standalone',
+      background_color: '#FFFFFF',
+      theme_color: themeColor,
+      icons: [
+        { src: logoUrl, sizes: '192x192', type: 'image/png', purpose: 'any' },
+        { src: logoUrl, sizes: '512x512', type: 'image/png', purpose: 'any' },
+      ],
+    });
+  } catch {
+    return res.status(500).json({ name: 'Loja' });
+  }
+});
+
 // API: Servir a logo da loja como arquivo de imagem HTTP real para prévias do WhatsApp e redes sociais
 app.get('/api/stores/:target/logo', async (req, res) => {
   try {
@@ -938,17 +1334,16 @@ app.get('/api/stores/:target/logo', async (req, res) => {
       return res.redirect(302, imageSrc);
     }
 
-    const match = imageSrc.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s);
-    if (!match) {
+    const parsed = parseDataUrlImage(imageSrc);
+    if (!parsed) {
       return res.status(404).send('Unsupported image format');
     }
 
-    const mimeType = match[1];
-    const buffer = Buffer.from(match[2], 'base64');
-    res.setHeader('Content-Type', mimeType);
-    res.setHeader('Content-Length', buffer.length);
+    res.setHeader('Content-Type', parsed.mimeType);
+    res.setHeader('Content-Length', parsed.buffer.length);
     res.setHeader('Cache-Control', 'public, max-age=300');
-    return res.status(200).send(buffer);
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    return res.status(200).send(parsed.buffer);
   } catch (err) {
     console.error('[Server DB] Error serving store logo:', err);
     return res.status(500).send('Error loading logo');
@@ -969,7 +1364,152 @@ app.get('/api/stores/:target', async (req, res) => {
   }
 });
 
-// API: Sincronizar Pedidos da Loja
+// API: Endpoints de Web Push (Tela Desligada / Segundo Plano)
+app.get('/api/push/vapid-public-key', (_req, res) => {
+  if (!pushVapidConfig.publicKey) {
+    return res.status(503).json({ success: false, message: 'Chave push indisponível.' });
+  }
+  return res.json({ success: true, publicKey: pushVapidConfig.publicKey });
+});
+
+app.post('/api/push/subscribe', (req, res) => {
+  try {
+    const { storeId, role, orderIds, subscription } = req.body || {};
+    if (
+      !storeId ||
+      typeof storeId !== 'string' ||
+      (role !== 'ceo' && role !== 'customer') ||
+      !subscription?.endpoint ||
+      !subscription?.keys?.p256dh ||
+      !subscription?.keys?.auth
+    ) {
+      return res.status(400).json({ success: false, message: 'Assinatura push inválida.' });
+    }
+
+    const endpointHash = crypto
+      .createHash('sha256')
+      .update(`${storeId}::${role}::${subscription.endpoint}`)
+      .digest('hex')
+      .slice(0, 28);
+    const existing = memoryPushSubscriptions[endpointHash];
+    const incomingOrderIds = Array.isArray(orderIds)
+      ? orderIds.filter((id: unknown) => typeof id === 'string' && id.trim())
+      : [];
+    const mergedOrderIds = Array.from(
+      new Set([...(existing?.orderIds || []), ...incomingOrderIds])
+    ).slice(-50);
+
+    memoryPushSubscriptions[endpointHash] = {
+      key: endpointHash,
+      endpoint: subscription.endpoint,
+      storeId,
+      role,
+      orderIds: mergedOrderIds,
+      subscription: {
+        endpoint: String(subscription.endpoint),
+        expirationTime: subscription.expirationTime ?? null,
+        keys: {
+          p256dh: String(subscription.keys.p256dh),
+          auth: String(subscription.keys.auth),
+        },
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    savePushSubscriptionsToDisk();
+    return res.json({ success: true, subscribedOrders: mergedOrderIds.length });
+  } catch (err) {
+    console.error('[Server Push] Error saving subscription:', err);
+    return res.status(500).json({ success: false, message: 'Erro ao salvar assinatura push.' });
+  }
+});
+
+app.post('/api/push/unsubscribe', (req, res) => {
+  try {
+    const { endpoint, storeId, role } = req.body || {};
+    if (!endpoint) {
+      return res.status(400).json({ success: false, message: 'Endpoint obrigatório.' });
+    }
+    let removed = 0;
+    for (const [k, v] of Object.entries(memoryPushSubscriptions)) {
+      if (
+        v.endpoint === endpoint &&
+        (!storeId || v.storeId === storeId) &&
+        (!role || v.role === role)
+      ) {
+        delete memoryPushSubscriptions[k];
+        removed++;
+      }
+    }
+    if (removed > 0) savePushSubscriptionsToDisk();
+    return res.json({ success: true, removed });
+  } catch {
+    return res.status(500).json({ success: false });
+  }
+});
+
+app.post('/api/push/notify-order-status', async (req, res) => {
+  try {
+    const { storeId, order } = req.body || {};
+    if (!storeId || !order?.id || !order?.status) {
+      return res.status(400).json({ success: false });
+    }
+    const copy = buildCustomerOrderPushCopy(order, order.status);
+    const result = await dispatchWebPush(
+      storeId,
+      'customer',
+      {
+        title: copy.title,
+        body: copy.body,
+        url: `/?store=${encodeURIComponent(storeId)}`,
+        tag: `order-${order.id}-${order.status}`,
+        storeId,
+        orderId: order.id,
+        role: 'customer',
+        status: order.status,
+      },
+      order.id
+    );
+    return res.json({ success: true, ...result });
+  } catch {
+    return res.status(500).json({ success: false });
+  }
+});
+
+app.post('/api/push/test', async (req, res) => {
+  try {
+    const { storeId, role, delaySeconds } = req.body || {};
+    if (!storeId || (role !== 'ceo' && role !== 'customer')) {
+      return res.status(400).json({ success: false, message: 'Parâmetros inválidos.' });
+    }
+    const delayMs = Math.min(Math.max(Number(delaySeconds) || 0, 0), 15) * 1000;
+    const storeName = memoryStores[storeId]?.storeName || 'CARDAPP';
+
+    const sendNow = () =>
+      dispatchWebPush(storeId, role, {
+        title: role === 'ceo' ? `🔔 Teste Push CEO • ${storeName}` : `🔔 Teste Push • ${storeName}`,
+        body: 'Notificação em segundo plano funcionando! Funciona mesmo com a tela desligada.',
+        url: role === 'ceo' ? '/?view=ceo' : `/?store=${encodeURIComponent(storeId)}`,
+        tag: `cardapp-test-${Date.now()}`,
+        storeId,
+        role,
+      });
+
+    if (delayMs > 0) {
+      setTimeout(() => {
+        sendNow().catch(() => {});
+      }, delayMs);
+      return res.json({ success: true, scheduledInMs: delayMs });
+    }
+
+    const result = await sendNow();
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    console.error('[Server Push] Error sending test push:', err);
+    return res.status(500).json({ success: false, message: 'Erro ao enviar teste push.' });
+  }
+});
+
+// API: Sincronizar Pedidos da Loja + Disparar Web Push Automático
 app.post('/api/stores/:storeId/orders', (req, res) => {
   try {
     const { storeId } = req.params;
@@ -983,12 +1523,58 @@ app.post('/api/stores/:storeId/orders', (req, res) => {
     }
 
     const existingIdx = memoryOrders[storeId].findIndex((o: any) => o.id === order.id);
+    const prevOrder = existingIdx > -1 ? memoryOrders[storeId][existingIdx] : null;
+
     if (existingIdx > -1) {
       memoryOrders[storeId][existingIdx] = order;
     } else {
       memoryOrders[storeId].unshift(order);
     }
     saveOrdersToDisk();
+
+    // Dispara push em segundo plano (sem bloquear a resposta HTTP)
+    const storeName = memoryStores[storeId]?.storeName || 'Sua Loja';
+    if (!prevOrder && (!order.status || order.status === 'recebido')) {
+      const displayId = String(order.displayId || '#00001');
+      const totalFormatted = Number(order.total || 0).toLocaleString('pt-BR', {
+        style: 'currency',
+        currency: 'BRL',
+      });
+      const deliveryLabel =
+        order.customer?.deliveryType === 'mesa'
+          ? `Mesa ${order.customer?.tableNumber || ''}`
+          : order.customer?.deliveryType === 'retirada'
+          ? 'Retirada no Balcão'
+          : 'Entrega Delivery';
+
+      dispatchWebPush(storeId, 'ceo', {
+        title: `🛎️ Novo Pedido ${displayId} • ${storeName}`,
+        body: `${order.customer?.name || 'Cliente'} • ${totalFormatted} (${deliveryLabel})`,
+        url: '/?view=ceo',
+        tag: `new-order-${order.id}`,
+        storeId,
+        orderId: order.id,
+        role: 'ceo',
+        status: order.status || 'recebido',
+      }).catch(() => {});
+    } else if ((!prevOrder && order.status && order.status !== 'recebido') || (prevOrder && prevOrder.status !== order.status)) {
+      const copy = buildCustomerOrderPushCopy(order, order.status);
+      dispatchWebPush(
+        storeId,
+        'customer',
+        {
+          title: copy.title,
+          body: copy.body,
+          url: `/?store=${encodeURIComponent(storeId)}`,
+          tag: `order-${order.id}-${order.status}`,
+          storeId,
+          orderId: order.id,
+          role: 'customer',
+          status: order.status,
+        },
+        order.id
+      ).catch(() => {});
+    }
 
     return res.json({ success: true, order });
   } catch (err) {
@@ -1073,6 +1659,17 @@ async function startServer() {
       }
     }
   }
+
+  // Servir /sw.js explicitamente com escopo raiz e sem cache antes de qualquer fallback SPA
+  app.get('/sw.js', (_req, res) => {
+    const prodSw = path.resolve(__dirname, 'dist', 'sw.js');
+    const devSw = path.resolve(__dirname, 'public', 'sw.js');
+    const finalSw = isProd && fs.existsSync(prodSw) ? prodSw : devSw;
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Service-Worker-Allowed', '/');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    return res.sendFile(finalSw);
+  });
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');

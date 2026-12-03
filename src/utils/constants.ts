@@ -34,7 +34,9 @@ export function slugifyStoreName(storeName?: string): string {
 function resolveBaseOrigin(): string {
   if (typeof window !== 'undefined' && window.location?.origin) {
     let origin = window.location.origin;
-    if (origin.startsWith('http://')) {
+    const isLocal =
+      origin.startsWith('http://localhost') || origin.startsWith('http://127.0.0.1');
+    if (!isLocal && origin.startsWith('http://')) {
       origin = origin.replace('http://', 'https://');
     }
     return origin.replace(/\/+$/, '');
@@ -79,7 +81,7 @@ export function formatShareUrlWithoutProtocol(url: string): string {
 }
 
 export function getClientShareUrl(storeId?: string, storeName?: string): string {
-  return formatShareUrlWithoutProtocol(getClientAppUrl(storeId, storeName));
+  return getClientAppUrl(storeId, storeName);
 }
 
 export function getCeoAppUrl(): string {

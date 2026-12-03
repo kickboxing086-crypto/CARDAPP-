@@ -4,12 +4,14 @@ import { ForkKnifeIcon } from './ForkKnifeIcon';
 interface WelcomeSplashProps {
   storeName: string;
   logoBase64?: string;
+  themeColor?: string;
   onFinish: () => void;
 }
 
 export const WelcomeSplash: React.FC<WelcomeSplashProps> = ({
   storeName,
   logoBase64,
+  themeColor = '#F59E0B',
   onFinish,
 }) => {
   const [fading, setFading] = useState(false);
@@ -49,8 +51,14 @@ export const WelcomeSplash: React.FC<WelcomeSplashProps> = ({
         fading ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
-      {/* Background Yellow Glow Pattern */}
-      <div className="absolute inset-0 bg-[radial-gradient(#F59E0B_1px,transparent_1px)] [background-size:20px_20px] opacity-15" />
+      {/* Background Store Color Glow Pattern */}
+      <div
+        className="absolute inset-0 opacity-15"
+        style={{
+          backgroundImage: `radial-gradient(${themeColor} 1px, transparent 1px)`,
+          backgroundSize: '20px 20px',
+        }}
+      />
       <div className="absolute w-96 h-96 rounded-full bg-amber-400/20 blur-3xl -z-0 pointer-events-none animate-pulse" />
 
       <div className="relative z-10 flex flex-col items-center text-center px-6">

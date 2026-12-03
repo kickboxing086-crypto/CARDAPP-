@@ -704,6 +704,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           </div>
                           <span className="font-bold text-slate-950 text-sm tabular-nums shrink-0 bg-amber-100 px-2.5 py-1 rounded-lg border border-amber-300">
                             {formatCurrency(plan.price)}
+                            {plan.period === 'mensal' ? '/mês' : ''}
                           </span>
                         </div>
                       ))}
@@ -1552,6 +1553,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <span className="font-bold text-slate-900">
             Cardapp · Desenvolvido por SF Tecnologia
           </span>
+          <a
+            href="https://instagram.com/cardapp.us"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 font-bold text-slate-900 hover:text-amber-700 transition-colors"
+          >
+            <Instagram className="w-3.5 h-3.5 text-pink-600" />
+            <span>Instagram: @Cardapp.us</span>
+          </a>
           <span>© {new Date().getFullYear()} · Todos os direitos reservados</span>
         </div>
       </footer>
