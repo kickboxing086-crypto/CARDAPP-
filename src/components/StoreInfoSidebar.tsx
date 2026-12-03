@@ -165,9 +165,22 @@ export const StoreInfoSidebar: React.FC<StoreInfoSidebarProps> = ({
             </span>
 
             {settings.address && (
-              <div className="flex items-start gap-2">
-                <MapPin className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <span>{settings.address}</span>
+              <div className="space-y-1.5">
+                <div className="flex items-start gap-2">
+                  <MapPin className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>{settings.address}</span>
+                </div>
+                <a
+                  href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+                    settings.address.trim()
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-[11px] transition-colors"
+                >
+                  <span>Ver rota</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
               </div>
             )}
 

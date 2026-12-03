@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   Bike,
   Store,
@@ -16,6 +17,7 @@ import {
   Navigation,
   Search,
   Loader2,
+  ExternalLink,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { CartItem, StoreSettings, OrderCustomer } from '../types';
@@ -83,8 +85,24 @@ export const CheckoutStep: React.FC<CheckoutStepProps> = ({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  const [locationStep, setLocationStep] = useState<1 | 2 | 3>(() => {
+    const s = (initialDraft?.street || '').trim();
+    const n = (initialDraft?.number || '').trim();
+    const b = (initialDraft?.neighborhood || '').trim();
+    if (s && n && b) return 3;
+    if (s) return 2;
+    return 1;
+  });
 
   const numberInputRef = useRef<HTMLInputElement>(null);
+  const streetInputRef = useRef<HTMLInputElement>(null);
+  const complementInputRef = useRef<HTMLInputElement>(null);
+
+  const storeAddressText = (settings.address || '').trim();
+  const storeRouteQuery = storeAddressText || (settings.storeName || '').trim();
+  const storeMapsRouteUrl = storeRouteQuery
+    ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(storeRouteQuery)}`
+    : '';
 
   // Payment methods available from settings
   const { allowPix, allowCreditCard, allowDebitCard, allowCash } = settings.paymentMethods;
@@ -370,8 +388,21 @@ export const CheckoutStep: React.FC<CheckoutStepProps> = ({
     }
 
     if (deliveryType === 'delivery') {
-      if (!street.trim() || !number.trim() || !neighborhood.trim()) {
-        setError('Por favor, preencha a rua, o número e o bairro para a entrega.');
+      if (!street.trim()) {
+        setLocationStep(1);
+        setError('Etapa 1 da localização: por favor, informe o nome da rua ou avenida.');
+        setTimeout(() => streetInputRef.current?.focus(), 100);
+        return;
+      }
+      if (!number.trim() || !neighborhood.trim()) {
+        setLocationStep(2);
+        setError('Etapa 2 da localização: por favor, preencha o número e o bairro para a entrega.');
+        setTimeout(() => numberInputRef.current?.focus(), 100);
+        return;
+      }
+      if (!city.trim()) {
+        setLocationStep(3);
+        setError('Etapa 3 da localização: por favor, informe a cidade para a entrega.');
         return;
       }
     } else if (deliveryType === 'mesa') {
@@ -638,18 +669,66 @@ export const CheckoutStep: React.FC<CheckoutStepProps> = ({
             )}
           </div>
 
-          {/* Conditional Address Fields */}
+          {/* Conditional Store Pickup Address + Ver Rota */}
+          {deliveryType === 'retirada' && (
+            <div className="pt-3 border-t border-slate-100 animate-in fade-in duration-200">
+              <div className="p-4 sm:p-5 rounded-2xl bg-amber-50/80 border-2 border-amber-300 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-amber-400 text-slate-950 flex items-center justify-center shrink-0 shadow-xs">
+                      <MapPin className="w-5 h-5 stroke-[2.4]" />
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-amber-900 block">
+                        Endereço para Retirada no Balcão
+                      </span>
+                      <h4 className="text-sm font-black text-slate-950 truncate">
+                        {settings.storeName}
+                      </h4>
+                      <p className="text-xs sm:text-sm font-semibold text-slate-800 mt-0.5 leading-snug break-words">
+                        {storeAddressText ||
+                          'Endereço do estabelecimento ainda não cadastrado pelo lojista.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {storeMapsRouteUrl && (
+                    <a
+                      href={storeMapsRouteUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs shadow-sm transition-all active:scale-95 shrink-0"
+                    >
+                      <Navigation className="w-4 h-4 stroke-[2.5]" />
+                      <span>Ver rota</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                </div>
+
+                <p className="text-[11px] text-slate-600 font-medium border-t border-amber-200/80 pt-2">
+                  Após confirmar o pedido, você poderá acompanhar pelo rastreio quando estiver pronto para retirar no endereço acima.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Conditional Address Fields in Step-by-Step Blocks */}
           {deliveryType === 'delivery' && (
             <div className="space-y-4 pt-3 border-t border-slate-100 animate-in fade-in duration-200">
-              {/* Top Banner: Localização em tempo real & CEP */}
+              {/* Top Banner: Localização em tempo real */}
               <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-50 to-amber-100/60 border border-amber-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2">
                   <div className="w-8 h-8 rounded-xl bg-amber-400 text-slate-950 flex items-center justify-center shrink-0 shadow-2xs">
                     <MapPin className="w-4 h-4 stroke-[2.5]" />
                   </div>
                   <div>
-                    <h4 className="font-black text-xs text-slate-950">Localização do Cliente</h4>
-                    <p className="text-[11px] text-slate-600">Busque via GPS em tempo real ou digite seu CEP</p>
+                    <h4 className="font-black text-xs text-slate-950">
+                      Localização por Etapas ({locationStep}/3)
+                    </h4>
+                    <p className="text-[11px] text-slate-600">
+                      Preencha cada bloco passo a passo ou use sua localização GPS
+                    </p>
                   </div>
                 </div>
 
@@ -675,6 +754,48 @@ export const CheckoutStep: React.FC<CheckoutStepProps> = ({
                 </button>
               </div>
 
+              {/* Barra de Etapas Clicável da Localização */}
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  {
+                    step: 1 as const,
+                    label: '1. Endereço',
+                    done: Boolean(street.trim()),
+                  },
+                  {
+                    step: 2 as const,
+                    label: '2. Número e Bairro',
+                    done: Boolean(number.trim() && neighborhood.trim()),
+                  },
+                  {
+                    step: 3 as const,
+                    label: '3. Complemento e Cidade',
+                    done: Boolean(city.trim() && street.trim() && number.trim() && neighborhood.trim()),
+                  },
+                ].map((item) => {
+                  const isActive = locationStep === item.step;
+                  return (
+                    <button
+                      key={item.step}
+                      type="button"
+                      onClick={() => {
+                        setError(null);
+                        setLocationStep(item.step);
+                      }}
+                      className={`px-2.5 py-2 rounded-xl border text-[11px] font-black text-center transition-all cursor-pointer truncate ${
+                        isActive
+                          ? 'bg-amber-400 text-slate-950 border-amber-500 shadow-xs'
+                          : item.done
+                          ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                          : 'bg-slate-50 text-slate-500 border-slate-200 hover:border-amber-300'
+                      }`}
+                    >
+                      {item.done && !isActive ? `✓ ${item.label}` : item.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               {/* Feedback visual de sucesso ou erro na busca de localização */}
               {addressFeedback && (
                 <div
@@ -693,157 +814,281 @@ export const CheckoutStep: React.FC<CheckoutStepProps> = ({
                 </div>
               )}
 
-              {/* Campo do CEP da rua com Busca Automática */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="sm:col-span-1">
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    CEP da Rua *
-                  </label>
-                  <div className="relative flex items-center">
-                    <input
-                      type="tel"
-                      value={cep}
-                      onChange={(e) => handleCepChange(e.target.value)}
-                      onBlur={() => {
-                        if (cep.replace(/\D/g, '').length === 8) {
-                          handleSearchCep(cep);
-                        }
-                      }}
-                      placeholder="00000-000"
-                      maxLength={9}
-                      className="w-full text-sm p-3 pr-10 rounded-xl border border-slate-300 focus:border-amber-500 font-mono outline-none bg-white font-bold"
-                    />
+              {/* ETAPA 1: BLOCOS DE CEP E ENDEREÇO (RUA / AVENIDA) */}
+              {locationStep === 1 && (
+                <div className="space-y-3 animate-in fade-in duration-150">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {/* Bloco 1: CEP */}
+                    <div className="p-3.5 rounded-2xl border border-amber-200 bg-amber-50/40 space-y-1.5">
+                      <label className="block text-[11px] font-black text-slate-800 uppercase tracking-wider">
+                        Bloco 1 • CEP (Opcional)
+                      </label>
+                      <div className="relative flex items-center">
+                        <input
+                          type="tel"
+                          value={cep}
+                          onChange={(e) => handleCepChange(e.target.value)}
+                          onBlur={() => {
+                            if (cep.replace(/\D/g, '').length === 8) {
+                              handleSearchCep(cep);
+                            }
+                          }}
+                          placeholder="00000-000"
+                          maxLength={9}
+                          className="w-full text-sm p-3 pr-10 rounded-xl border border-slate-300 focus:border-amber-500 font-mono outline-none bg-white font-bold"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleSearchCep(cep)}
+                          disabled={isLoadingCep || cep.replace(/\D/g, '').length < 8}
+                          className="absolute right-1.5 p-1.5 rounded-lg text-amber-700 hover:text-amber-950 hover:bg-amber-100 transition-colors disabled:opacity-30 cursor-pointer"
+                          title="Buscar endereço por este CEP"
+                        >
+                          {isLoadingCep ? (
+                            <Loader2 className="w-4 h-4 animate-spin text-amber-600" />
+                          ) : (
+                            <Search className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                      <span className="text-[10px] text-slate-500 block">
+                        Digite o CEP para preencher rua e bairro automaticamente.
+                      </span>
+                    </div>
+
+                    {/* Bloco 2: Endereço (Rua / Avenida) */}
+                    <div className="p-3.5 rounded-2xl border border-amber-200 bg-amber-50/40 space-y-1.5">
+                      <label className="block text-[11px] font-black text-slate-800 uppercase tracking-wider">
+                        Bloco 2 • Endereço (Rua / Avenida) *
+                      </label>
+                      <input
+                        ref={streetInputRef}
+                        type="text"
+                        required
+                        value={street}
+                        onChange={(e) => setStreet(e.target.value)}
+                        placeholder="Ex: Rua Bela Cintra ou Av. Paulista"
+                        className="w-full text-sm p-3 rounded-xl border border-slate-300 focus:border-amber-500 outline-none bg-white font-semibold"
+                      />
+                      <span className="text-[10px] text-slate-500 block">
+                        Informe o nome da rua, avenida ou travessa de entrega.
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end">
                     <button
                       type="button"
-                      onClick={() => handleSearchCep(cep)}
-                      disabled={isLoadingCep || cep.replace(/\D/g, '').length < 8}
-                      className="absolute right-1.5 p-1.5 rounded-lg text-amber-700 hover:text-amber-950 hover:bg-amber-100 transition-colors disabled:opacity-30 cursor-pointer"
-                      title="Buscar endereço por este CEP"
+                      onClick={() => {
+                        if (!street.trim()) {
+                          setError('Por favor, informe o endereço (rua ou avenida) para prosseguir.');
+                          streetInputRef.current?.focus();
+                          return;
+                        }
+                        setError(null);
+                        setLocationStep(2);
+                        setTimeout(() => numberInputRef.current?.focus(), 100);
+                      }}
+                      className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs shadow-xs cursor-pointer transition-all"
                     >
-                      {isLoadingCep ? (
-                        <Loader2 className="w-4 h-4 animate-spin text-amber-600" />
-                      ) : (
-                        <Search className="w-4 h-4" />
-                      )}
+                      <span>Prosseguir para Número e Bairro</span>
+                      <ArrowRight className="w-4 h-4 stroke-[2.5]" />
                     </button>
                   </div>
                 </div>
+              )}
 
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    Rua / Avenida *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={street}
-                    onChange={(e) => setStreet(e.target.value)}
-                    placeholder="Ex: Rua Bela Cintra (preenche automático com o CEP)"
-                    className="w-full text-sm p-3 rounded-xl border border-slate-300 focus:border-amber-500 outline-none bg-white"
-                  />
-                </div>
-              </div>
-
-              {/* Número e Bairro */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    Número *
-                  </label>
-                  <input
-                    ref={numberInputRef}
-                    type="text"
-                    required
-                    value={number}
-                    onChange={(e) => setNumber(e.target.value)}
-                    placeholder="Ex: 840"
-                    className="w-full text-sm p-3 rounded-xl border border-slate-300 focus:border-amber-500 outline-none bg-white font-bold"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    Bairro *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={neighborhood}
-                    onChange={(e) => setNeighborhood(e.target.value)}
-                    placeholder="Ex: Consolação (preenche automático com o CEP)"
-                    className="w-full text-sm p-3 rounded-xl border border-slate-300 focus:border-amber-500 outline-none bg-white font-medium"
-                  />
-                  {matchedNeighborhood ? (
-                    <div className="mt-1.5 flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200 animate-in fade-in">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                      <span>
-                        Taxa calculada para {matchedNeighborhood.neighborhood}:{' '}
-                        <strong>{matchedNeighborhood.fee > 0 ? formatCurrency(matchedNeighborhood.fee) : 'Grátis'}</strong>
-                        {matchedNeighborhood.estimatedTime && ` • ${matchedNeighborhood.estimatedTime}`}
+              {/* ETAPA 2: BLOCOS DE NÚMERO E BAIRRO */}
+              {locationStep === 2 && (
+                <div className="space-y-3 animate-in fade-in duration-150">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {/* Bloco 3: Número */}
+                    <div className="p-3.5 rounded-2xl border border-amber-200 bg-amber-50/40 space-y-1.5">
+                      <label className="block text-[11px] font-black text-slate-800 uppercase tracking-wider">
+                        Bloco 3 • Número do Imóvel *
+                      </label>
+                      <input
+                        ref={numberInputRef}
+                        type="text"
+                        required
+                        value={number}
+                        onChange={(e) => setNumber(e.target.value)}
+                        placeholder="Ex: 840 (ou S/N)"
+                        className="w-full text-sm p-3 rounded-xl border border-slate-300 focus:border-amber-500 outline-none bg-white font-bold"
+                      />
+                      <span className="text-[10px] text-slate-500 block">
+                        Número da casa, prédio ou ponto comercial.
                       </span>
                     </div>
-                  ) : settings.deliveryNeighborhoods && settings.deliveryNeighborhoods.length > 0 ? (
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                      <span className="text-[10px] text-slate-500 font-bold">Bairros cadastrados:</span>
-                      {settings.deliveryNeighborhoods.slice(0, 6).map((n) => (
-                        <button
-                          key={n.id}
-                          type="button"
-                          onClick={() => {
-                            setNeighborhood(n.neighborhood);
-                            if (n.city) setCity(n.city);
-                            if (n.state) setStateUf(n.state);
-                          }}
-                          className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 hover:bg-amber-200 text-amber-950 transition-colors cursor-pointer"
-                        >
-                          {n.neighborhood} ({n.fee > 0 ? formatCurrency(n.fee) : 'Grátis'})
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-              </div>
 
-              {/* Complemento, Cidade e UF */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    Complemento / Apto
-                  </label>
-                  <input
-                    type="text"
-                    value={complement}
-                    onChange={(e) => setComplement(e.target.value)}
-                    placeholder="Ex: Apto 42B / Bloco 2"
-                    className="w-full text-sm p-3 rounded-xl border border-slate-300 focus:border-amber-500 outline-none bg-white"
-                  />
+                    {/* Bloco 4: Bairro */}
+                    <div className="p-3.5 rounded-2xl border border-amber-200 bg-amber-50/40 space-y-1.5">
+                      <label className="block text-[11px] font-black text-slate-800 uppercase tracking-wider">
+                        Bloco 4 • Bairro *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={neighborhood}
+                        onChange={(e) => setNeighborhood(e.target.value)}
+                        placeholder="Ex: Centro, Consolação..."
+                        className="w-full text-sm p-3 rounded-xl border border-slate-300 focus:border-amber-500 outline-none bg-white font-semibold"
+                      />
+                      {matchedNeighborhood ? (
+                        <div className="mt-1 flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>
+                            Taxa para {matchedNeighborhood.neighborhood}:{' '}
+                            <strong>{matchedNeighborhood.fee > 0 ? formatCurrency(matchedNeighborhood.fee) : 'Grátis'}</strong>
+                            {matchedNeighborhood.estimatedTime && ` • ${matchedNeighborhood.estimatedTime}`}
+                          </span>
+                        </div>
+                      ) : settings.deliveryNeighborhoods && settings.deliveryNeighborhoods.length > 0 ? (
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          <span className="text-[10px] text-slate-500 font-bold">Bairros:</span>
+                          {settings.deliveryNeighborhoods.slice(0, 6).map((n) => (
+                            <button
+                              key={n.id}
+                              type="button"
+                              onClick={() => {
+                                setNeighborhood(n.neighborhood);
+                                if (n.city) setCity(n.city);
+                                if (n.state) setStateUf(n.state);
+                              }}
+                              className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 hover:bg-amber-200 text-amber-950 transition-colors cursor-pointer"
+                            >
+                              {n.neighborhood} ({n.fee > 0 ? formatCurrency(n.fee) : 'Grátis'})
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-[10px] text-slate-500 block">
+                          Informe o bairro para calcular a taxa corretamente.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError(null);
+                        setLocationStep(1);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Voltar (Endereço)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!number.trim()) {
+                          setError('Por favor, informe o número do imóvel para prosseguir.');
+                          numberInputRef.current?.focus();
+                          return;
+                        }
+                        if (!neighborhood.trim()) {
+                          setError('Por favor, informe o bairro para prosseguir.');
+                          return;
+                        }
+                        setError(null);
+                        setLocationStep(3);
+                        setTimeout(() => complementInputRef.current?.focus(), 100);
+                      }}
+                      className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs shadow-xs cursor-pointer transition-all"
+                    >
+                      <span>Prosseguir para Complemento e Cidade</span>
+                      <ArrowRight className="w-4 h-4 stroke-[2.5]" />
+                    </button>
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    Cidade *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={city}
-                    onChange={(e) => setCity(e.target.value)}
-                    placeholder="Ex: São Paulo"
-                    className="w-full text-sm p-3 rounded-xl border border-slate-300 focus:border-amber-500 outline-none bg-white"
-                  />
+              )}
+
+              {/* ETAPA 3: BLOCOS DE COMPLEMENTO, CIDADE E UF + RESUMO */}
+              {locationStep === 3 && (
+                <div className="space-y-3 animate-in fade-in duration-150">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {/* Bloco 5: Complemento / Ponto de Referência */}
+                    <div className="p-3.5 rounded-2xl border border-amber-200 bg-amber-50/40 space-y-1.5">
+                      <label className="block text-[11px] font-black text-slate-800 uppercase tracking-wider">
+                        Bloco 5 • Complemento / Referência
+                      </label>
+                      <input
+                        ref={complementInputRef}
+                        type="text"
+                        value={complement}
+                        onChange={(e) => setComplement(e.target.value)}
+                        placeholder="Ex: Apto 42B, Casa dos fundos, Próx. praça"
+                        className="w-full text-sm p-3 rounded-xl border border-slate-300 focus:border-amber-500 outline-none bg-white"
+                      />
+                      <span className="text-[10px] text-slate-500 block">
+                        Opcional, mas ajuda o entregador a chegar mais rápido.
+                      </span>
+                    </div>
+
+                    {/* Bloco 6: Cidade e UF */}
+                    <div className="p-3.5 rounded-2xl border border-amber-200 bg-amber-50/40 space-y-1.5">
+                      <label className="block text-[11px] font-black text-slate-800 uppercase tracking-wider">
+                        Bloco 6 • Cidade e Estado (UF) *
+                      </label>
+                      <div className="grid grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          required
+                          value={city}
+                          onChange={(e) => setCity(e.target.value)}
+                          placeholder="Cidade"
+                          className="col-span-2 text-sm p-3 rounded-xl border border-slate-300 focus:border-amber-500 outline-none bg-white font-semibold"
+                        />
+                        <input
+                          type="text"
+                          value={stateUf}
+                          onChange={(e) => setStateUf(e.target.value)}
+                          placeholder="UF"
+                          maxLength={2}
+                          className="col-span-1 text-sm p-3 rounded-xl border border-slate-300 focus:border-amber-500 outline-none bg-white uppercase font-bold text-center"
+                        />
+                      </div>
+                      <span className="text-[10px] text-slate-500 block">
+                        Confirme sua cidade e sigla do estado.
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Resumo do Endereço Montado */}
+                  <div className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <span className="font-black text-emerald-950 block uppercase text-[10px] tracking-wider">
+                          Resumo do Endereço de Entrega
+                        </span>
+                        <p className="text-slate-800 font-semibold break-words">
+                          {street || 'Rua não informada'}, {number || 'S/N'} — {neighborhood || 'Bairro'}
+                          {complement ? ` (${complement})` : ''} • {city}
+                          {stateUf ? `/${stateUf.toUpperCase()}` : ''}
+                          {cep ? ` • CEP ${cep}` : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError(null);
+                        setLocationStep(2);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-300 bg-white hover:bg-emerald-100 text-emerald-900 font-bold text-[11px] cursor-pointer shrink-0 self-start sm:self-auto"
+                    >
+                      <ArrowLeft className="w-3 h-3" />
+                      <span>Voltar / Editar</span>
+                    </button>
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    Estado (UF)
-                  </label>
-                  <input
-                    type="text"
-                    value={stateUf}
-                    onChange={(e) => setStateUf(e.target.value)}
-                    placeholder="Ex: SP"
-                    maxLength={2}
-                    className="w-full text-sm p-3 rounded-xl border border-slate-300 focus:border-amber-500 outline-none bg-white uppercase font-bold"
-                  />
-                </div>
-              </div>
+              )}
             </div>
           )}
 

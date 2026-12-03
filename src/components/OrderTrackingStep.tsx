@@ -18,6 +18,8 @@ import {
   QrCode,
   Send,
   Smartphone,
+  Navigation,
+  ExternalLink,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { Order, OrderStatus, StoreSettings } from '../types';
@@ -772,16 +774,38 @@ export const OrderTrackingStep: React.FC<OrderTrackingStepProps> = ({
 
         {/* Customer & Address Details + Change info */}
         <div className="mt-5 p-4 rounded-2xl bg-amber-50/60 border border-amber-200 text-xs space-y-2">
-          <div className="flex items-center gap-2 text-slate-700">
-            <MapPin className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-            <span className="font-bold">Destino:</span>
-            <span>
-              {order.customer.deliveryType === 'delivery' && order.customer.address
-                ? `${order.customer.address.street}, ${order.customer.address.number} - ${order.customer.address.neighborhood}${order.customer.address.complement ? ` (${order.customer.address.complement})` : ''} • ${order.customer.address.city}${order.customer.address.cep ? ` [CEP: ${order.customer.address.cep}]` : ''}`
-                : order.customer.deliveryType === 'mesa'
-                ? `Consumo no local - ${order.customer.tableNumber || 'Mesa não informada'}`
-                : 'Retirada no Balcão'}
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-slate-700">
+            <div className="flex items-start gap-2 min-w-0">
+              <MapPin className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+              <span className="font-bold shrink-0">
+                {order.customer.deliveryType === 'retirada' ? 'Local de Retirada:' : 'Destino:'}
+              </span>
+              <span className="break-words">
+                {order.customer.deliveryType === 'delivery' && order.customer.address
+                  ? `${order.customer.address.street}, ${order.customer.address.number} - ${order.customer.address.neighborhood}${order.customer.address.complement ? ` (${order.customer.address.complement})` : ''} • ${order.customer.address.city}${order.customer.address.cep ? ` [CEP: ${order.customer.address.cep}]` : ''}`
+                  : order.customer.deliveryType === 'mesa'
+                  ? `Consumo no local - ${order.customer.tableNumber || 'Mesa não informada'}`
+                  : settings.address?.trim()
+                  ? `Retirada no Balcão • ${settings.address.trim()}`
+                  : 'Retirada no Balcão'}
+              </span>
+            </div>
+
+            {order.customer.deliveryType === 'retirada' &&
+              (settings.address?.trim() || settings.storeName?.trim()) && (
+                <a
+                  href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+                    settings.address?.trim() || settings.storeName.trim()
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-[11px] shrink-0 transition-colors"
+                >
+                  <Navigation className="w-3 h-3 stroke-[2.5]" />
+                  <span>Ver rota</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
           </div>
 
           <div className="flex items-center gap-2 text-slate-700">
